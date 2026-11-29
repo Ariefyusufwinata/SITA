@@ -98,21 +98,21 @@ export function LoginPage() {
 
   if (checkingSession) {
     return (
-      <div className="mx-auto max-w-xl px-3 py-12 text-center text-sm text-muted-foreground">
+      <div className="min-h-screen flex items-center justify-center px-3 text-center text-sm text-muted-foreground">
         Memeriksa sesi login…
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-xl px-3 py-6 sm:px-6">
-      <div className="mb-6 flex flex-col items-center text-center">
-        <img src="/logo-icon.jpg" alt="Logo SITA" className="h-16 sm:h-24 w-auto max-w-full object-contain mb-3" />
-        <h1 className="text-xl sm:text-2xl font-bold text-primary tracking-tight">Sistem Integrasi Tracking Akademik</h1>
-        <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Magister Cybersecurity & Digital Forensics</p>
-      </div>
+    <div className="mx-auto max-w-xl px-3 pb-8 sm:px-6">
+      <div className="min-h-screen flex flex-col justify-center py-8">
+        <div className="mb-6 flex flex-col items-center text-center">
+          <img src="/logo-icon.jpg" alt="Logo SITA" className="h-16 sm:h-24 w-auto max-w-full object-contain mb-3" />
+          <h1 className="text-xl sm:text-2xl font-bold text-primary tracking-tight">Sistem Integrasi Tracking Akademik</h1>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Magister Cybersecurity & Digital Forensics</p>
+        </div>
 
-      <div className="flex flex-col gap-6">
         {/* Login Form dengan Username & Password */}
         <Card className="shadow-xs">
           <CardHeader className="p-4 sm:p-5 pb-2">
@@ -159,7 +159,9 @@ export function LoginPage() {
             )}
           </CardContent>
         </Card>
+      </div>
 
+      <div className="flex flex-col gap-6 pt-12 pb-8">
         {/* Quick Role Switcher */}
         <Card className="shadow-xs">
           <CardHeader className="p-4 sm:p-5 pb-2">
