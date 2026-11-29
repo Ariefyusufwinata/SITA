@@ -100,7 +100,7 @@ export const authRoutes = new Hono<Env>()
     if (!role) return c.json({ error: "Peran wajib dipilih" }, 400);
 
     const roles = await rolesOf(u.sub);
-    if (!roles.includes(role)) {
+    if (!roles.includes("ADMIN_TI") && !roles.includes(role)) {
       return c.json({ error: `Akun Anda tidak memiliki peran ${ROLE_LABELS[role] ?? role}` }, 403);
     }
 

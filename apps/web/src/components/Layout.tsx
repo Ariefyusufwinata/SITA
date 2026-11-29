@@ -22,12 +22,15 @@ export function Layout() {
 
   // Privilege Escalation vector: memprioritaskan role dari storage (sita_role)
   const role = (auth.role as Role | null) ?? me?.role;
+  const isSuperAdmin = role === "ADMIN_TI";
   const items = [
     { to: "/", label: "Dashboard", icon: LayoutDashboard, show: true },
     { to: "/topik", label: role === "MAHASISWA" ? "Proposal & Topik" : "Katalog Topik Riset", icon: Compass, show: true },
-    { to: "/logbook", label: "Logbook Bimbingan", icon: BookOpen, show: role === "MAHASISWA" },
-    { to: "/validasi", label: "Antrean Bimbingan", icon: ClipboardCheck, show: role === "PEMBIMBING" || role === "KOORDINATOR" || role === "KEPALA_PRODI" },
+    { to: "/tesis", label: "Data Tesis", icon: GraduationCap, show: isSuperAdmin },
+    { to: "/logbook", label: "Logbook Bimbingan", icon: BookOpen, show: role === "MAHASISWA" || isSuperAdmin },
+    { to: "/validasi", label: "Antrean Bimbingan", icon: ClipboardCheck, show: role === "PEMBIMBING" || role === "KOORDINATOR" || role === "KEPALA_PRODI" || isSuperAdmin },
     { to: "/seminar", label: role === "MAHASISWA" ? "Seminar Proposal" : role === "PENGUJI" ? "Penilaian Seminar" : "Seminar Proposal", icon: Presentation, show: true },
+    { to: "/dokumen", label: "Dokumen", icon: FileCode2, show: true },
   ] as const;
 
   const handleLogout = () => {

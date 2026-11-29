@@ -212,19 +212,25 @@ export const seminarRoutes = new Hono<Env>()
     });
   })
 
-  // 6. Penilaian Seminar oleh 2 Dosen Penguji
+  // 6. Penilaian Seminar oleh 2 Dosen Penguji (ADMIN_TI dapat menilai sebagai super admin)
   .post("/evaluate", requireRole("PENGUJI", "KOORDINATOR", "KEPALA_PRODI"), zValidator("json", seminarEvaluationSchema), async (c) => {
     const u = c.get("user");
     const body = c.req.valid("json");
-
-    const lc = await lecturerOf(u.sub);
-    if (!lc) return c.json({ error: "Hanya dosen penguji yang dapat melakukan penilaian" }, 403);
+    const isSuperAdmin = u.role === "ADMIN_TI";
 
     const sem = await db.query.seminars.findFirst({
       where: eq(s.seminars.id, body.seminarId),
       with: { evaluations: true, thesis: { with: { student: true } } },
     });
     if (!sem) return c.json({ error: "Seminar tidak ditemukan" }, 404);
+
+    let lc = await lecturerOf(u.sub);
+    if (!lc && isSuperAdmin) {
+      const evaluatedIds = new Set(sem.evaluations.map((e) => e.lecturerId));
+      const allLecturers = await db.query.lecturers.findMany();
+      lc = allLecturers.find((l) => !evaluatedIds.has(l.id)) ?? allLecturers[0];
+    }
+    if (!lc) return c.json({ error: "Hanya dosen penguji yang dapat melakukan penilaian" }, 403);
 
     // Cek apakah dosen penguji ini sudah memberikan penilaian
     const existingEval = sem.evaluations.find((e) => e.lecturerId === lc.id);

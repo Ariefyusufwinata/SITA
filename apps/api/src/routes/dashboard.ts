@@ -89,6 +89,13 @@ export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async 
         scopeLabel = "Mahasiswa bimbingan saya";
       }
     }
+  } else if (u.role === "ADMIN_TI") {
+    const allTheses = await db.query.thesisProjects.findMany();
+    allTheses.forEach((th) => {
+      if (th.stage && stageDistribution[th.stage] !== undefined) {
+        stageDistribution[th.stage]++;
+      }
+    });
   }
 
   const rows = await db

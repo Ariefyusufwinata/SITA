@@ -11,6 +11,7 @@ import { evaluationRoutes } from "./routes/evaluations";
 import { notificationRoutes } from "./routes/notifications";
 import { topicRoutes } from "./routes/topics";
 import { seminarRoutes } from "./routes/seminars";
+import { documentRoutes } from "./routes/documents";
 
 const app = new Hono()
   .use(logger())
@@ -27,7 +28,8 @@ const app = new Hono()
   .route("/api/evaluations", evaluationRoutes)
   .route("/api/notifications", notificationRoutes)
   .route("/api/topics", topicRoutes)
-  .route("/api/seminars", seminarRoutes);
+  .route("/api/seminars", seminarRoutes)
+  .route("/api/documents", documentRoutes);
 
 export type AppType = typeof app;
 export default app;

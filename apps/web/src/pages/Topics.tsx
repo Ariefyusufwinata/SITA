@@ -49,7 +49,7 @@ export function TopicsPage() {
   const [propLecturerId, setPropLecturerId] = useState("");
 
   const isStudent = me?.role === "MAHASISWA";
-  const canManage = me?.role === "ADMIN_PRODI" || me?.role === "KOORDINATOR" || me?.role === "PEMBIMBING" || me?.role === "KEPALA_PRODI";
+  const canManage = me?.role === "ADMIN_PRODI" || me?.role === "KOORDINATOR" || me?.role === "PEMBIMBING" || me?.role === "KEPALA_PRODI" || me?.role === "ADMIN_TI";
 
   // Data Topik
   const { data: topics = [], isLoading } = useQuery({

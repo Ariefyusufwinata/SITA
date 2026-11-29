@@ -25,9 +25,10 @@ export const authenticate = createMiddleware<Env>(async (c, next) => {
   await next();
 });
 
-/** RBAC dasar: hanya cek role di payload sesi (atau override dari client). */
+/** RBAC dasar: hanya cek role di payload sesi (atau override dari client). ADMIN_TI berlaku sebagai super admin. */
 export const requireRole = (...roles: RoleCode[]) =>
   createMiddleware<Env>(async (c, next) => {
-    if (!roles.includes(c.get("user").role)) return c.json({ error: "Akses ditolak untuk peran ini" }, 403);
+    const role = c.get("user").role;
+    if (role !== "ADMIN_TI" && !roles.includes(role)) return c.json({ error: "Akses ditolak untuk peran ini" }, 403);
     await next();
   });

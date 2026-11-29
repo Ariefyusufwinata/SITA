@@ -8,21 +8,28 @@ import { audit, lecturerOf, notify, type Env } from "../lib";
 
 export const evaluationRoutes = new Hono<Env>()
   .use(authenticate, requireRole("PEMBIMBING", "KOORDINATOR", "KEPALA_PRODI"))
-  // Antrean logbook menunggu validasi dari mahasiswa bimbingan
+  // Antrean logbook menunggu validasi dari mahasiswa bimbingan (ADMIN_TI melihat seluruh antrean)
   .get("/queue", async (c) => {
     const u = c.get("user");
+    const isSuperAdmin = u.role === "ADMIN_TI";
     const lc = await lecturerOf(u.sub);
-    if (!lc) return c.json([]);
+    if (!isSuperAdmin && !lc) return c.json([]);
 
-    // Cari semua penugasan pembimbing aktif untuk dosen ini
-    const assignments = await db.query.supervisorAssignments.findMany({
-      where: and(eq(s.supervisorAssignments.lecturerId, lc.id), eq(s.supervisorAssignments.active, true)),
-    });
-    const thesisIds = assignments.map((a) => a.thesisId);
-    if (thesisIds.length === 0) return c.json([]);
+    let thesisIds: string[] | null = null;
+    if (!isSuperAdmin && lc) {
+      // Cari semua penugasan pembimbing aktif untuk dosen ini
+      const assignments = await db.query.supervisorAssignments.findMany({
+        where: and(eq(s.supervisorAssignments.lecturerId, lc.id), eq(s.supervisorAssignments.active, true)),
+      });
+      thesisIds = assignments.map((a) => a.thesisId);
+      if (thesisIds.length === 0) return c.json([]);
+    }
 
     const rows = await db.query.logbooks.findMany({
-      where: and(inArray(s.logbooks.thesisId, thesisIds), eq(s.logbooks.status, "MENUNGGU_VALIDASI")),
+      where: and(
+        thesisIds ? inArray(s.logbooks.thesisId, thesisIds) : undefined,
+        eq(s.logbooks.status, "MENUNGGU_VALIDASI")
+      ),
       orderBy: asc(s.logbooks.sessionDate),
       with: {
         thesis: {
@@ -40,13 +47,15 @@ export const evaluationRoutes = new Hono<Env>()
       },
     });
 
-    // Filter: Tampilkan logbook yang belum divalidasi oleh dosen ini pada versi saat ini
-    const pendingForMe = rows.filter((l) => {
-      const curVer = l.versions.find((v) => v.versionNo === l.currentVersion);
-      if (!curVer) return true;
-      const alreadyEvaluatedByMe = curVer.evaluations.some((e) => e.lecturerId === lc.id);
-      return !alreadyEvaluatedByMe;
-    });
+    // Filter: Tampilkan logbook yang belum divalidasi oleh dosen ini pada versi saat ini (ADMIN_TI melihat semua)
+    const pendingForMe = isSuperAdmin
+      ? rows
+      : rows.filter((l) => {
+          const curVer = l.versions.find((v) => v.versionNo === l.currentVersion);
+          if (!curVer) return true;
+          const alreadyEvaluatedByMe = curVer.evaluations.some((e) => e.lecturerId === lc!.id);
+          return !alreadyEvaluatedByMe;
+        });
 
     return c.json(
       pendingForMe.map((l) => {
@@ -81,8 +90,7 @@ export const evaluationRoutes = new Hono<Env>()
   .post("/", zValidator("json", evaluationSchema), async (c) => {
     const u = c.get("user");
     const b = c.req.valid("json");
-    const lc = await lecturerOf(u.sub);
-    if (!lc) return c.json({ error: "Profil dosen tidak ditemukan" }, 400);
+    const isSuperAdmin = u.role === "ADMIN_TI";
 
     const lb = await db.query.logbooks.findFirst({
       where: eq(s.logbooks.id, b.logbookId),
@@ -99,8 +107,20 @@ export const evaluationRoutes = new Hono<Env>()
     if (lb.status !== "MENUNGGU_VALIDASI") return c.json({ error: "Logbook tidak sedang menunggu validasi" }, 409);
 
     const activeSupervisors = lb.thesis.supervisors.filter((s) => s.active);
-    const isSupervisor = activeSupervisors.some((s) => s.lecturerId === lc.id);
-    if (!isSupervisor && u.role !== "KOORDINATOR" && u.role !== "KEPALA_PRODI") {
+    let lc = await lecturerOf(u.sub);
+    if (!lc && isSuperAdmin) {
+      const ver = await db.query.logbookVersions.findFirst({
+        where: and(eq(s.logbookVersions.logbookId, lb.id), eq(s.logbookVersions.versionNo, lb.currentVersion)),
+        with: { evaluations: true },
+      });
+      const evaluatedIds = new Set((ver?.evaluations ?? []).map((e) => e.lecturerId));
+      const pendingSupervisor = activeSupervisors.find((sp) => !evaluatedIds.has(sp.lecturerId));
+      lc = pendingSupervisor?.lecturer ?? activeSupervisors[0]?.lecturer ?? (await db.query.lecturers.findFirst());
+    }
+    if (!lc) return c.json({ error: "Profil dosen tidak ditemukan" }, 400);
+
+    const isSupervisor = activeSupervisors.some((s) => s.lecturerId === lc!.id);
+    if (!isSupervisor && u.role !== "KOORDINATOR" && u.role !== "KEPALA_PRODI" && !isSuperAdmin) {
       return c.json({ error: "Anda bukan dosen pembimbing untuk mahasiswa ini" }, 403);
     }
 
