@@ -1,6 +1,6 @@
 # SITA — Sistem Integrasi Tracking Akademik (Security Level 1 / Dev Mode)
 
-Monorepo pnpm: `apps/api` (Hono + Drizzle), `apps/web` (React + TanStack), `packages/shared` (Zod & enum).
+Monorepo Bun: `apps/api` (Hono + Drizzle), `apps/web` (React + TanStack), `apps/shared` (Zod & enum).
 
 ## Menjalankan
 ```bash

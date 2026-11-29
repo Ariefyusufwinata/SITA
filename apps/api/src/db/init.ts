@@ -7,6 +7,33 @@ function runSeed() {
   spawnSync("bun", ["src/db/seed.ts"], { stdio: "inherit" });
 }
 
+async function preMigrateUsers() {
+  const tableCheck = await db.execute(sql`SELECT to_regclass('public.users') AS tbl`);
+  if (!tableCheck.rows[0]?.tbl) return;
+
+  const cols = await db.execute(sql`
+    SELECT column_name
+    FROM information_schema.columns
+    WHERE table_name = 'users' AND column_name IN ('password_hash', 'password')
+  `);
+  const colNames = new Set(cols.rows.map((r: any) => String(r.column_name)));
+  if (colNames.has("password_hash") && !colNames.has("password")) {
+    await db.execute(sql`ALTER TABLE users RENAME COLUMN password_hash TO password`);
+    console.log("Migrasi kolom users.password_hash -> users.password selesai.");
+  }
+
+  const cons = await db.execute(sql`
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'users'::regclass AND conname IN ('users_username_key', 'users_username_unique')
+  `);
+  const conNames = new Set(cons.rows.map((r: any) => String(r.conname)));
+  if (conNames.has("users_username_key") && !conNames.has("users_username_unique")) {
+    await db.execute(sql`ALTER TABLE users RENAME CONSTRAINT users_username_key TO users_username_unique`);
+    console.log("Migrasi constraint users_username_key -> users_username_unique selesai.");
+  }
+}
+
 async function ensureRoles() {
   for (const code of ROLE_CODES) {
     await db.execute(sql.raw(`ALTER TYPE role_code ADD VALUE IF NOT EXISTS '${code}'`)).catch(() => {});
@@ -42,7 +69,11 @@ async function ensureSeminarSchema() {
 }
 
 async function main() {
+  const isPre = process.argv.includes("--pre");
   try {
+    await preMigrateUsers();
+    if (isPre) return;
+
     await ensureRoles();
     await ensureSeminarSchema();
     const res = await db.execute(sql`SELECT count(*) as cnt FROM users`);
@@ -54,6 +85,10 @@ async function main() {
       console.log(`Database sudah memiliki ${count} pengguna. Skema & role terverifikasi.`);
     }
   } catch (e) {
+    if (isPre) {
+      console.log("Pre-migrasi dilewati (database belum siap atau tabel belum ada).");
+      return;
+    }
     console.log("Tabel belum siap atau terjadi kendala, mencoba seed...", e);
     runSeed();
   }

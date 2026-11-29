@@ -19,7 +19,9 @@ export function LoginPage() {
         if (auth.role) headers["X-User-Role"] = auth.role;
         const res = await fetch("/api/auth/me", { headers });
         if (!res.ok) {
-          auth.clear();
+          if (res.status === 401 || res.status === 403 || res.status === 404) {
+            auth.clear();
+          }
           if (!cancelled) setCheckingSession(false);
           return;
         }
