@@ -82,7 +82,7 @@ export async function uploadToSftpGo(remotePath: string, data: Uint8Array): Prom
     {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
-      body: data,
+      body: Buffer.from(data),
     }
   );
 
