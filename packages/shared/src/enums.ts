@@ -34,4 +34,4 @@ export const LOGBOOK_STATUS_LABELS: Record<(typeof LOGBOOK_STATUSES)[number], st
 export const THESIS_STAGE_LABELS: Record<(typeof THESIS_STAGES)[number], string> = {
   PROPOSAL: "Proposal", PEMANTAUAN: "Bimbingan", SEMINAR: "Seminar", SIDANG_AKHIR: "Sidang Akhir", LULUS: "Lulus",
 };
-export const SEMESTER_TARGET = 8;
+export const SEMESTER_TARGET = 4;

@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileText, FolderOpen, Trash2, Upload } from "lucide-react";
+import { Download, Eye, FileText, FolderOpen, Trash2, Upload, X } from "lucide-react";
 import { auth } from "@/lib/api";
 import { fmtDateTime } from "@/lib/utils";
 import { useMe } from "@/components/Layout";
@@ -15,10 +15,8 @@ interface DocumentItem {
   ownerUserId: string;
   ownerName: string;
   createdAt: string;
-  versionsCount: number;
-  latestVersion: {
+  file: {
     id: string;
-    versionNo: number;
     fileName: string;
     mimeType: string;
     sizeBytes: number;
@@ -42,6 +40,33 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+type PreviewKind = "pdf" | "image" | "text" | "video" | "audio" | null;
+
+function getPreviewKind(mimeType: string, fileName: string): PreviewKind {
+  const mime = mimeType.toLowerCase();
+  const ext = fileName.toLowerCase().split(".").pop() ?? "";
+  if (mime === "application/pdf" || ext === "pdf") return "pdf";
+  if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].includes(ext)) return "image";
+  if (
+    mime.startsWith("text/") ||
+    mime === "application/json" ||
+    mime === "application/xml" ||
+    ["txt", "md", "csv", "json", "log", "xml", "yml", "yaml", "ts", "tsx", "js", "py", "sql"].includes(ext)
+  ) {
+    return "text";
+  }
+  if (mime.startsWith("video/") || ["mp4", "webm"].includes(ext)) return "video";
+  if (mime.startsWith("audio/") || ["mp3", "wav", "m4a"].includes(ext)) return "audio";
+  return null;
+}
+
+interface PreviewState {
+  doc: DocumentItem;
+  kind: Exclude<PreviewKind, null>;
+  objectUrl?: string;
+  textContent?: string;
+}
+
 function authHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   if (auth.token) headers["Authorization"] = `Bearer ${auth.token}`;
@@ -60,7 +85,31 @@ export function DocumentsPage() {
   const [filterCategory, setFilterCategory] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const closePreview = () => {
+    setPreview((prev) => {
+      if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePreview();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [preview]);
+
+  useEffect(() => {
+    return () => {
+      if (preview?.objectUrl) URL.revokeObjectURL(preview.objectUrl);
+    };
+  }, [preview?.objectUrl]);
 
   const { data: docs = [], isLoading } = useQuery<DocumentItem[]>({
     queryKey: ["documents", filterCategory, auth.role],
@@ -135,7 +184,7 @@ export function DocumentsPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = doc.latestVersion?.fileName ?? `${doc.title}`;
+      a.download = doc.file?.fileName ?? `${doc.title}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -147,14 +196,51 @@ export function DocumentsPage() {
     }
   };
 
+  const handlePreview = async (doc: DocumentItem) => {
+    const fileInfo = doc.file;
+    if (!fileInfo) return;
+    const kind = getPreviewKind(fileInfo.mimeType, fileInfo.fileName);
+    if (!kind) return;
+
+    setPreviewingId(doc.id);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/documents/${doc.id}/download?inline=1`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error ?? "Gagal memuat preview dokumen");
+      }
+      const rawBlob = await res.blob();
+      if (kind === "text") {
+        const textContent = await rawBlob.text();
+        closePreview();
+        setPreview({ doc, kind, textContent });
+      } else {
+        const typedBlob =
+          kind === "pdf" && rawBlob.type !== "application/pdf"
+            ? new Blob([rawBlob], { type: "application/pdf" })
+            : rawBlob;
+        const objectUrl = URL.createObjectURL(typedBlob);
+        closePreview();
+        setPreview({ doc, kind, objectUrl });
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message ?? "Gagal memuat preview dokumen");
+    } finally {
+      setPreviewingId(null);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6 max-w-6xl">
       <div>
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Dokumen Tugas Akhir</h1>
+        <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Dokumen Pendukung</h1>
         <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
           {isSuperAdmin
             ? "Akses penuh seluruh dokumen tersimpan di storage SFTPGo."
-            : "Unggah dan kelola dokumen tugas akhir, proposal, maupun lampiran bimbingan."}
+            : "Unggah dan kelola dokumen pendukung, proposal, maupun lampiran bimbingan."}
         </p>
       </div>
 
@@ -250,6 +336,9 @@ export function DocumentsPage() {
             <div className="divide-y divide-border">
               {docs.map((doc) => {
                 const canDelete = isSuperAdmin || doc.ownerUserId === me?.id;
+                const previewKind = doc.file
+                  ? getPreviewKind(doc.file.mimeType, doc.file.fileName)
+                  : null;
                 return (
                   <div
                     key={doc.id}
@@ -259,26 +348,42 @@ export function DocumentsPage() {
                       <FileText size={20} className="text-primary shrink-0 mt-0.5" />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium text-sm truncate">{doc.title}</span>
+                          {previewKind ? (
+                            <button
+                              type="button"
+                              onClick={() => handlePreview(doc)}
+                              className="font-medium text-sm truncate text-left hover:text-primary hover:underline cursor-pointer"
+                            >
+                              {doc.title}
+                            </button>
+                          ) : (
+                            <span className="font-medium text-sm truncate">{doc.title}</span>
+                          )}
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
                             {doc.category}
                           </span>
-                          {doc.latestVersion && (
-                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
-                              v{doc.latestVersion.versionNo}
-                            </span>
-                          )}
                         </div>
                         <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
-                          <span>File: {doc.latestVersion?.fileName ?? "-"}</span>
-                          {doc.latestVersion && <span>Ukuran: {formatBytes(doc.latestVersion.sizeBytes)}</span>}
+                          <span>File: {doc.file?.fileName ?? "-"}</span>
+                          {doc.file && <span>Ukuran: {formatBytes(doc.file.sizeBytes)}</span>}
                           <span>Pemilik: {doc.ownerName}</span>
-                          <span>Diunggah: {fmtDateTime(doc.latestVersion?.uploadedAt ?? doc.createdAt)}</span>
+                          <span>Diunggah: {fmtDateTime(doc.file?.uploadedAt ?? doc.createdAt)}</span>
                         </div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
+                      {previewKind && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={previewingId === doc.id}
+                          onClick={() => handlePreview(doc)}
+                        >
+                          <Eye size={14} className="mr-1.5" />
+                          {previewingId === doc.id ? "Memuat..." : "Preview"}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="outline"
@@ -310,6 +415,71 @@ export function DocumentsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Modal Preview Dokumen */}
+      {preview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-6"
+          onClick={closePreview}
+        >
+          <div
+            className="flex flex-col w-full max-w-5xl max-h-[90vh] rounded-lg bg-white shadow-xl border border-border overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+              <div className="min-w-0">
+                <div className="font-semibold text-sm sm:text-base truncate">{preview.doc.title}</div>
+                <div className="text-xs text-muted-foreground truncate">
+                  {preview.doc.file?.fileName}
+                  {preview.doc.file ? ` • ${formatBytes(preview.doc.file.sizeBytes)}` : ""}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={downloadingId === preview.doc.id}
+                  onClick={() => handleDownload(preview.doc)}
+                >
+                  <Download size={14} className="mr-1.5" />
+                  Unduh
+                </Button>
+                <Button size="icon" variant="ghost" onClick={closePreview} aria-label="Tutup preview">
+                  <X size={18} />
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto bg-muted/30 p-3 sm:p-4 flex items-center justify-center">
+              {preview.kind === "pdf" && preview.objectUrl && (
+                <iframe
+                  src={preview.objectUrl}
+                  title={preview.doc.title}
+                  className="w-full h-[75vh] rounded border border-border bg-white"
+                />
+              )}
+              {preview.kind === "image" && preview.objectUrl && (
+                <img
+                  src={preview.objectUrl}
+                  alt={preview.doc.title}
+                  className="max-w-full max-h-[75vh] object-contain rounded shadow-xs"
+                />
+              )}
+              {preview.kind === "text" && (
+                <pre className="w-full max-h-[75vh] overflow-auto rounded border border-border bg-white p-4 text-xs font-mono whitespace-pre-wrap break-words self-start">
+                  {preview.textContent ?? ""}
+                </pre>
+              )}
+              {preview.kind === "video" && preview.objectUrl && (
+                <video src={preview.objectUrl} controls className="max-w-full max-h-[75vh] rounded" />
+              )}
+              {preview.kind === "audio" && preview.objectUrl && (
+                <audio src={preview.objectUrl} controls className="w-full max-w-md" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

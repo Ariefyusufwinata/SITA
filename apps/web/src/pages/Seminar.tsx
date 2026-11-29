@@ -1,17 +1,134 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
-import { CheckCircle2, Clock, ExternalLink, FileText, Info, ShieldCheck, UserCheck, XCircle } from "lucide-react";
+import { Calendar, CheckCircle2, Clock, ExternalLink, FileText, Info, MapPin, ShieldCheck, UserCheck, Users } from "lucide-react";
 import { auth, client, unwrap } from "@/lib/api";
 import { fmtDateTime } from "@/lib/utils";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Textarea } from "@/components/ui";
 
 const SCORES = [1, 2, 3, 4, 5];
+const ASSIGNER_ROLES = new Set(["KEPALA_PRODI", "KOORDINATOR", "ADMIN_PRODI", "ADMIN_TI"]);
+
+function toDateTimeLocal(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function roleLabel(code: string): string {
+  return code.replaceAll("_", " ");
+}
+
+function statusBadge(sem: any): { text: string; cls: string } {
+  if (sem.status === "SELESAI") {
+    return { text: `Selesai (${sem.outcome ?? "LULUS"})`, cls: "bg-emerald-100 text-emerald-800" };
+  }
+  if (sem.status === "MENUNGGU_PENUGASAN") {
+    return { text: "Menunggu Penugasan Penguji", cls: "bg-amber-100 text-amber-800" };
+  }
+  return {
+    text: `Dijadwalkan (${sem.evaluationsCount}/${sem.evaluationsRequired} Penilai)`,
+    cls: "bg-blue-100 text-blue-800",
+  };
+}
+
+function ScheduleAndTeamCard({ sem }: { sem: any }) {
+  const supervisorIds = new Set((sem.supervisors ?? []).map((s: any) => s.lecturerId));
+  return (
+    <div className="rounded-lg border border-border p-3.5 bg-muted/15 space-y-3">
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <div className="flex items-start gap-2">
+          <Calendar size={15} className="text-primary shrink-0 mt-0.5" />
+          <div>
+            <span className="text-[11px] text-muted-foreground block">Tanggal & Waktu Seminar</span>
+            <span className="text-xs sm:text-sm font-semibold text-foreground">
+              {sem.scheduledAt ? fmtDateTime(sem.scheduledAt) : "Belum ditetapkan"}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-start gap-2">
+          <MapPin size={15} className="text-primary shrink-0 mt-0.5" />
+          <div>
+            <span className="text-[11px] text-muted-foreground block">Ruang / Tautan</span>
+            <span className="text-xs sm:text-sm font-semibold text-foreground">
+              {sem.location || "-"}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 pt-2 border-t border-border/70">
+        <div>
+          <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1 mb-1.5">
+            <Users size={12} /> Dosen Penguji
+          </span>
+          {(!sem.examiners || sem.examiners.length === 0) ? (
+            <p className="text-xs text-amber-700">Belum ditetapkan oleh Kaprodi / Koordinator / Admin.</p>
+          ) : (
+            <div className="space-y-1">
+              {sem.examiners.map((ex: any) => (
+                <div key={ex.lecturerId} className="flex items-center justify-between gap-2 text-xs bg-white rounded border border-border px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{ex.name}</div>
+                    <div className="text-[10px] text-muted-foreground">{roleLabel(ex.examinerRole)}</div>
+                  </div>
+                  <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                    ex.evaluated ? "bg-emerald-100 text-emerald-800" : "bg-muted text-muted-foreground"
+                  }`}>
+                    {ex.evaluated ? "Sudah Nilai" : "Menunggu"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1 mb-1.5">
+            <UserCheck size={12} /> Dosen Pembimbing
+          </span>
+          {(!sem.supervisors || sem.supervisors.length === 0) ? (
+            <p className="text-xs text-muted-foreground">-</p>
+          ) : (
+            <div className="space-y-1">
+              {sem.supervisors.map((sp: any) => (
+                <div key={sp.lecturerId} className="flex items-center justify-between gap-2 text-xs bg-white rounded border border-border px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{sp.name}</div>
+                    <div className="text-[10px] text-muted-foreground">{roleLabel(sp.supervisorType)}</div>
+                  </div>
+                  <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                    sp.evaluated ? "bg-emerald-100 text-emerald-800" : "bg-muted text-muted-foreground"
+                  }`}>
+                    {sp.evaluated ? "Sudah Nilai" : "Menunggu"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {sem.examiners?.some((ex: any) => supervisorIds.has(ex.lecturerId)) && (
+            <p className="text-[10px] text-muted-foreground mt-1">
+              * Dosen yang merangkap pembimbing & penguji cukup menilai sekali.
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function SeminarPage() {
   const qc = useQueryClient();
   const isStudent = auth.role === "MAHASISWA";
+  const canAssignExaminers = Boolean(auth.role && ASSIGNER_ROLES.has(auth.role));
   const [selectedSeminarId, setSelectedSeminarId] = useState<string | null>(null);
+
+  const [scheduledAtInput, setScheduledAtInput] = useState("");
+  const [locationInput, setLocationInput] = useState("");
+  const [examiner1Id, setExaminer1Id] = useState("");
+  const [examiner2Id, setExaminer2Id] = useState("");
 
   // Data untuk mahasiswa
   const eligibility = useQuery({
@@ -26,12 +143,30 @@ export function SeminarPage() {
     enabled: isStudent,
   });
 
-  // Data untuk dosen penguji / staf
+  // Data untuk dosen & admin
   const allSeminars = useQuery({
-    queryKey: ["all-seminars"],
+    queryKey: ["all-seminars", auth.role],
     queryFn: () => unwrap(client.api.seminars.$get()),
     enabled: !isStudent,
   });
+
+  const lecturersQuery = useQuery({
+    queryKey: ["seminar-lecturers", auth.role],
+    queryFn: () => unwrap(client.api.seminars.lecturers.$get()),
+    enabled: !isStudent && canAssignExaminers,
+  });
+
+  const selectedSeminar = allSeminars.data?.find((s: any) => s.id === selectedSeminarId) ?? null;
+
+  useEffect(() => {
+    if (!selectedSeminar) return;
+    setScheduledAtInput(toDateTimeLocal(selectedSeminar.scheduledAt));
+    setLocationInput(selectedSeminar.location ?? "");
+    const ex1 = selectedSeminar.examiners?.find((e: any) => e.examinerRole === "PENGUJI_1");
+    const ex2 = selectedSeminar.examiners?.find((e: any) => e.examinerRole === "PENGUJI_2");
+    setExaminer1Id(ex1?.lecturerId ?? "");
+    setExaminer2Id(ex2?.lecturerId ?? "");
+  }, [selectedSeminar?.id, selectedSeminar?.scheduledAt, selectedSeminar?.location]);
 
   // Mutation Mahasiswa Submit Seminar
   const submitSeminar = useMutation({
@@ -45,7 +180,33 @@ export function SeminarPage() {
     },
   });
 
-  // Mutation Dosen Penguji Evaluasi Seminar
+  // Mutation Assign Penguji & Jadwal Seminar
+  const assignSeminar = useMutation({
+    mutationFn: async (val: {
+      seminarId: string;
+      scheduledAt: string;
+      location: string;
+      examiner1Id: string;
+      examiner2Id: string;
+    }) => {
+      return unwrap(
+        client.api.seminars[":id"].assign.$post({
+          param: { id: val.seminarId },
+          json: {
+            scheduledAt: new Date(val.scheduledAt).toISOString(),
+            location: val.location,
+            examiner1Id: val.examiner1Id,
+            examiner2Id: val.examiner2Id,
+          },
+        })
+      );
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["all-seminars"] });
+    },
+  });
+
+  // Mutation Penilaian (Pembimbing & Penguji)
   const evaluateSeminar = useMutation({
     mutationFn: async (val: {
       seminarId: string;
@@ -59,7 +220,6 @@ export function SeminarPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["all-seminars"] });
-      setSelectedSeminarId(null);
     },
   });
 
@@ -74,7 +234,7 @@ export function SeminarPage() {
     },
   });
 
-  // Form Penilaian (Dosen Penguji)
+  // Form Penilaian (Pembimbing & Penguji)
   const evaluationForm = useForm({
     defaultValues: {
       theoryMasteryScore: 4,
@@ -92,11 +252,8 @@ export function SeminarPage() {
     },
   });
 
-  const selectedSeminar = allSeminars.data?.find((s: any) => s.id === selectedSeminarId);
-
   return (
     <div className="flex flex-col gap-6 max-w-6xl">
-      {/* Header Halaman */}
       <div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2 py-0.5 rounded bg-primary/10 text-primary">
@@ -106,15 +263,14 @@ export function SeminarPage() {
         <h1 className="text-xl sm:text-2xl font-bold tracking-tight mt-1">Seminar Proposal Thesis</h1>
         <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
           {isStudent
-            ? "Pendaftaran seminar proposal thesis setelah menyelesaikan minimal 4x bimbingan logbook yang disetujui."
-            : "Penilaian seminar proposal thesis mahasiswa oleh 2 orang dosen penguji."}
+            ? "Pendaftaran seminar proposal setelah minimal 4x bimbingan disetujui, diikuti penjadwalan dan penilaian pembimbing serta penguji."
+            : "Penugasan dosen penguji, penjadwalan tanggal seminar, serta penilaian oleh dosen pembimbing dan penguji."}
         </p>
       </div>
 
       {/* TAMPILAN MAHASISWA */}
       {isStudent && (
         <div className="flex flex-col gap-5">
-          {/* Tracker Persyaratan Bimbingan */}
           <Card className="shadow-xs border-border">
             <CardHeader className="p-4 sm:p-5 pb-2">
               <CardTitle className="text-base sm:text-lg flex items-center justify-between">
@@ -162,22 +318,24 @@ export function SeminarPage() {
             </CardContent>
           </Card>
 
-          {/* Jika Mahasiswa Sudah Mengajukan Seminar */}
           {mySeminar.data ? (
             <Card className="shadow-xs border-border">
               <CardHeader className="p-4 sm:p-5 pb-2">
-                <CardTitle className="text-base sm:text-lg flex items-center justify-between">
+                <CardTitle className="text-base sm:text-lg flex items-center justify-between gap-2 flex-wrap">
                   <span>Status Pengajuan Seminar Anda</span>
-                  <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
-                    mySeminar.data.status === "SELESAI" ? "bg-emerald-100 text-emerald-800" : "bg-blue-100 text-blue-800"
-                  }`}>
-                    {mySeminar.data.status === "SELESAI"
-                      ? `Selesai (${mySeminar.data.outcome ?? "LULUS"})`
-                      : "Menunggu Penilaian 2 Dosen Penguji"}
-                  </span>
+                  {(() => {
+                    const badge = statusBadge(mySeminar.data);
+                    return (
+                      <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${badge.cls}`}>
+                        {badge.text}
+                      </span>
+                    );
+                  })()}
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-4 sm:p-5 pt-2 flex flex-col gap-4">
+                <ScheduleAndTeamCard sem={mySeminar.data} />
+
                 <div className="rounded-lg border border-border p-3.5 bg-muted/10 space-y-2">
                   <div>
                     <span className="text-xs text-muted-foreground block">Tautan Dokumen Proposal Thesis:</span>
@@ -198,24 +356,26 @@ export function SeminarPage() {
                   )}
                 </div>
 
-                {/* Status Penilaian dari 2 Penguji */}
                 <div>
                   <h3 className="text-sm font-bold text-foreground mb-2 flex items-center gap-1.5">
-                    <UserCheck size={16} className="text-primary" /> Penilaian Dosen Penguji ({mySeminar.data.evaluations?.length ?? 0}/2 Penguji)
+                    <UserCheck size={16} className="text-primary" /> Penilaian Pembimbing & Penguji (
+                    {mySeminar.data.evaluationsCount}/{mySeminar.data.evaluationsRequired || "-"})
                   </h3>
 
                   {(!mySeminar.data.evaluations || mySeminar.data.evaluations.length === 0) ? (
                     <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                      Dokumen proposal telah diajukan. Menunggu proses penilaian dari 2 orang dosen penguji.
+                      {mySeminar.data.status === "MENUNGGU_PENUGASAN"
+                        ? "Menunggu Kepala Prodi / Koordinator Tesis / Admin Prodi menetapkan dosen penguji dan tanggal seminar."
+                        : "Jadwal dan dosen penguji telah ditetapkan. Menunggu penilaian dari dosen pembimbing dan penguji."}
                     </div>
                   ) : (
                     <div className="grid gap-3 sm:grid-cols-2">
-                      {mySeminar.data.evaluations.map((ev: any, idx: number) => (
+                      {mySeminar.data.evaluations.map((ev: any) => (
                         <div key={ev.id} className="rounded-lg border border-border p-3.5 bg-white shadow-2xs">
                           <div className="flex items-center justify-between pb-2 border-b border-border/70">
                             <div>
-                              <div className="text-xs font-bold text-foreground">{ev.lecturer?.user?.name ?? `Dosen Penguji ${idx + 1}`}</div>
-                              <div className="text-[10px] text-muted-foreground">{ev.examinerRole}</div>
+                              <div className="text-xs font-bold text-foreground">{ev.examinerName}</div>
+                              <div className="text-[10px] text-muted-foreground">{roleLabel(ev.examinerRole)}</div>
                             </div>
                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
                               ev.decision === "LULUS" ? "bg-emerald-100 text-emerald-800" :
@@ -242,7 +402,7 @@ export function SeminarPage() {
 
                           {ev.comments && (
                             <div className="pt-2 text-xs">
-                              <span className="text-[11px] text-muted-foreground font-semibold">Catatan Penguji:</span>
+                              <span className="text-[11px] text-muted-foreground font-semibold">Catatan Penilai:</span>
                               <p className="text-xs text-foreground mt-0.5 italic">"{ev.comments}"</p>
                             </div>
                           )}
@@ -254,7 +414,6 @@ export function SeminarPage() {
               </CardContent>
             </Card>
           ) : (
-            /* Form Pengajuan Seminar jika Belum Mengajukan */
             <Card className="shadow-xs border-border">
               <CardHeader className="p-4 sm:p-5 pb-2">
                 <CardTitle className="text-base sm:text-lg">Formulir Pendaftaran Seminar Proposal</CardTitle>
@@ -326,10 +485,9 @@ export function SeminarPage() {
         </div>
       )}
 
-      {/* TAMPILAN DOSEN PENGUJI / KOORDINATOR / KEPALA PRODI */}
+      {/* TAMPILAN DOSEN / KAPRODI / KOORDINATOR / ADMIN */}
       {!isStudent && (
         <div className="grid gap-5 lg:grid-cols-[380px_1fr]">
-          {/* Daftar Pengajuan Seminar */}
           <Card className="shadow-xs border-border h-fit">
             <CardHeader className="p-4 sm:p-5 pb-2">
               <CardTitle className="text-base sm:text-lg flex items-center justify-between">
@@ -342,59 +500,61 @@ export function SeminarPage() {
             <CardContent className="p-4 sm:p-5 pt-2">
               {allSeminars.isLoading && <p className="text-xs text-muted-foreground">Memuat daftar seminar…</p>}
               {!allSeminars.isLoading && (allSeminars.data?.length ?? 0) === 0 && (
-                <p className="text-xs text-muted-foreground py-3">Belum ada pengajuan seminar dari mahasiswa.</p>
+                <p className="text-xs text-muted-foreground py-3">Belum ada pengajuan seminar yang relevan untuk peran Anda.</p>
               )}
 
               <div className="flex flex-col gap-2.5">
-                {allSeminars.data?.map((sem: any) => (
-                  <button
-                    key={sem.id}
-                    type="button"
-                    onClick={() => setSelectedSeminarId(sem.id)}
-                    className={`w-full cursor-pointer rounded-lg border p-3 text-left transition-all ${
-                      sem.id === selectedSeminarId
-                        ? "border-primary bg-primary/5 shadow-2xs"
-                        : "border-border hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-foreground line-clamp-1">{sem.thesisTitle}</div>
-                    <div className="text-[11px] text-muted-foreground mt-1">
-                      {sem.studentName} ({sem.nim})
-                    </div>
-                    <div className="mt-2 flex items-center justify-between text-[11px]">
-                      <span className={`px-2 py-0.5 rounded font-semibold ${
-                        sem.evaluationsCount >= 2 ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                      }`}>
-                        {sem.evaluationsCount}/2 Penguji Dinilai
-                      </span>
-                      <span className="text-[10px] text-muted-foreground font-mono">{fmtDateTime(sem.createdAt).slice(0, 11)}</span>
-                    </div>
-                  </button>
-                ))}
+                {allSeminars.data?.map((sem: any) => {
+                  const badge = statusBadge(sem);
+                  return (
+                    <button
+                      key={sem.id}
+                      type="button"
+                      onClick={() => setSelectedSeminarId(sem.id)}
+                      className={`w-full cursor-pointer rounded-lg border p-3 text-left transition-all ${
+                        sem.id === selectedSeminarId
+                          ? "border-primary bg-primary/5 shadow-2xs"
+                          : "border-border hover:bg-muted/40"
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-foreground line-clamp-1">{sem.thesisTitle}</div>
+                      <div className="text-[11px] text-muted-foreground mt-1">
+                        {sem.studentName} ({sem.nim})
+                      </div>
+                      {sem.scheduledAt && (
+                        <div className="text-[11px] text-primary font-medium mt-1 flex items-center gap-1">
+                          <Calendar size={11} /> {fmtDateTime(sem.scheduledAt)}
+                        </div>
+                      )}
+                      <div className="mt-2 flex items-center justify-between text-[11px]">
+                        <span className={`px-2 py-0.5 rounded font-semibold ${badge.cls}`}>{badge.text}</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </CardContent>
           </Card>
 
-          {/* Panel Detail & Formulir Penilaian Dosen Penguji */}
           <div>
             {!selectedSeminar ? (
               <Card className="shadow-xs border-dashed border-border p-8 text-center text-muted-foreground">
                 <FileText size={32} className="mx-auto mb-2 opacity-40 text-primary" />
                 <p className="text-sm font-semibold">Pilih mahasiswa dari daftar sebelah kiri</p>
-                <p className="text-xs mt-1">Klik pada salah satu pengajuan seminar untuk melihat dokumen proposal dan melakukan penilaian 2 orang penguji.</p>
+                <p className="text-xs mt-1">
+                  Klik salah satu pengajuan seminar untuk menetapkan jadwal & penguji atau mengisi penilaian.
+                </p>
               </Card>
             ) : (
               <div className="flex flex-col gap-4">
-                {/* Info Dokumen Proposal Mahasiswa */}
                 <Card className="shadow-xs border-border">
                   <CardHeader className="p-4 sm:p-5 pb-2">
-                    <CardTitle className="text-base sm:text-lg flex items-center justify-between">
-                      <span>Dokumen Proposal Thesis</span>
-                      <span className={`text-xs font-semibold px-2.5 py-0.5 rounded ${
-                        selectedSeminar.evaluationsCount >= 2 ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                      }`}>
-                        {selectedSeminar.evaluationsCount >= 2 ? "Selesai Dinilai (2/2)" : `Menunggu Penilaian (${selectedSeminar.evaluationsCount}/2 Penguji)`}
-                      </span>
+                    <CardTitle className="text-base sm:text-lg flex items-center justify-between gap-2 flex-wrap">
+                      <span>Detail Seminar Proposal</span>
+                      {(() => {
+                        const badge = statusBadge(selectedSeminar);
+                        return <span className={`text-xs font-semibold px-2.5 py-0.5 rounded ${badge.cls}`}>{badge.text}</span>;
+                      })()}
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="p-4 sm:p-5 pt-2 flex flex-col gap-3">
@@ -403,6 +563,8 @@ export function SeminarPage() {
                       <div className="text-sm font-bold text-foreground">{selectedSeminar.studentName} ({selectedSeminar.nim})</div>
                       <div className="text-xs font-medium text-foreground mt-1">"{selectedSeminar.thesisTitle}"</div>
                     </div>
+
+                    <ScheduleAndTeamCard sem={selectedSeminar} />
 
                     <div className="rounded-lg border border-border p-3 bg-muted/20">
                       <span className="text-xs text-muted-foreground block font-medium">Tautan Dokumen Proposal:</span>
@@ -416,19 +578,19 @@ export function SeminarPage() {
                       </a>
                     </div>
 
-                    {/* Riwayat Penilaian Penguji Sebelumnya */}
                     {selectedSeminar.evaluations?.length > 0 && (
                       <div className="pt-2">
                         <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block mb-2">
-                          Penilaian Masuk ({selectedSeminar.evaluations.length}/2):
+                          Penilaian Masuk ({selectedSeminar.evaluationsCount}/{selectedSeminar.evaluationsRequired}):
                         </span>
                         <div className="space-y-2">
                           {selectedSeminar.evaluations.map((ev: any) => (
                             <div key={ev.id} className="rounded-lg border border-border p-3 bg-white text-xs">
                               <div className="flex items-center justify-between font-bold">
-                                <span>{ev.examinerName} ({ev.examinerRole})</span>
+                                <span>{ev.examinerName} ({roleLabel(ev.examinerRole)})</span>
                                 <span className={`px-2 py-0.5 rounded text-[10px] ${
-                                  ev.decision === "LULUS" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                                  ev.decision === "LULUS" ? "bg-emerald-100 text-emerald-800" :
+                                  ev.decision === "LULUS_DENGAN_REVISI" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800"
                                 }`}>
                                   {ev.decision}
                                 </span>
@@ -447,126 +609,251 @@ export function SeminarPage() {
                   </CardContent>
                 </Card>
 
-                {/* Form Input Penilaian Dosen Penguji */}
-                <Card className="shadow-xs border-border">
-                  <CardHeader className="p-4 sm:p-5 pb-2">
-                    <CardTitle className="text-base sm:text-lg flex items-center gap-2">
-                      <ShieldCheck size={18} className="text-primary" /> Formulir Penilaian Dosen Penguji
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="p-4 sm:p-5 pt-2">
-                    <form
-                      className="flex flex-col gap-4"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        evaluationForm.handleSubmit();
-                      }}
-                    >
-                      <div className="grid gap-3 sm:grid-cols-3">
-                        <evaluationForm.Field name="theoryMasteryScore">
-                          {(f) => (
-                            <div>
-                              <Label className="text-xs font-semibold">Penguasaan Teori & Konsep (1 - 5)</Label>
-                              <Select
-                                className="mt-1"
-                                value={String(f.state.value)}
-                                onChange={(e) => f.handleChange(Number(e.target.value))}
-                              >
-                                {SCORES.map((s) => (
-                                  <option key={s} value={s}>
-                                    {s} — {s === 5 ? "Sangat Baik" : s === 4 ? "Baik" : s === 3 ? "Cukup" : s === 2 ? "Kurang" : "Sangat Kurang"}
-                                  </option>
-                                ))}
-                              </Select>
-                            </div>
-                          )}
-                        </evaluationForm.Field>
-
-                        <evaluationForm.Field name="methodologyScore">
-                          {(f) => (
-                            <div>
-                              <Label className="text-xs font-semibold">Metodologi Riset (1 - 5)</Label>
-                              <Select
-                                className="mt-1"
-                                value={String(f.state.value)}
-                                onChange={(e) => f.handleChange(Number(e.target.value))}
-                              >
-                                {SCORES.map((s) => (
-                                  <option key={s} value={s}>
-                                    {s} — {s === 5 ? "Sangat Baik" : s === 4 ? "Baik" : s === 3 ? "Cukup" : s === 2 ? "Kurang" : "Sangat Kurang"}
-                                  </option>
-                                ))}
-                              </Select>
-                            </div>
-                          )}
-                        </evaluationForm.Field>
-
-                        <evaluationForm.Field name="writingQualityScore">
-                          {(f) => (
-                            <div>
-                              <Label className="text-xs font-semibold">Kualitas Penulisan (1 - 5)</Label>
-                              <Select
-                                className="mt-1"
-                                value={String(f.state.value)}
-                                onChange={(e) => f.handleChange(Number(e.target.value))}
-                              >
-                                {SCORES.map((s) => (
-                                  <option key={s} value={s}>
-                                    {s} — {s === 5 ? "Sangat Baik" : s === 4 ? "Baik" : s === 3 ? "Cukup" : s === 2 ? "Kurang" : "Sangat Kurang"}
-                                  </option>
-                                ))}
-                              </Select>
-                            </div>
-                          )}
-                        </evaluationForm.Field>
-                      </div>
-
-                      <evaluationForm.Field name="decision">
-                        {(f) => (
+                {/* Form Penugasan Penguji & Tanggal Seminar */}
+                {canAssignExaminers && selectedSeminar.evaluationsCount === 0 && (
+                  <Card className="shadow-xs border-border">
+                    <CardHeader className="p-4 sm:p-5 pb-2">
+                      <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+                        <Calendar size={18} className="text-primary" /> Penugasan Dosen Penguji & Jadwal Seminar
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-4 sm:p-5 pt-2">
+                      <form
+                        className="flex flex-col gap-3.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          assignSeminar.mutate({
+                            seminarId: selectedSeminar.id,
+                            scheduledAt: scheduledAtInput,
+                            location: locationInput,
+                            examiner1Id,
+                            examiner2Id,
+                          });
+                        }}
+                      >
+                        <div className="grid gap-3 sm:grid-cols-2">
                           <div>
-                            <Label className="text-xs font-semibold">Keputusan Akhir Penguji</Label>
-                            <Select
+                            <Label className="text-xs font-semibold">Tanggal & Waktu Seminar</Label>
+                            <Input
+                              type="datetime-local"
                               className="mt-1"
-                              value={f.state.value}
-                              onChange={(e) => f.handleChange(e.target.value as any)}
-                            >
-                              <option value="LULUS">Lulus</option>
-                              <option value="LULUS_DENGAN_REVISI">Lulus dengan Catatan Revisi</option>
-                              <option value="TIDAK_LULUS">Tidak Lulus (Perlu Mengulang)</option>
-                            </Select>
-                          </div>
-                        )}
-                      </evaluationForm.Field>
-
-                      <evaluationForm.Field name="comments">
-                        {(f) => (
-                          <div>
-                            <Label className="text-xs font-semibold">Catatan & Masukan Penguji</Label>
-                            <Textarea
-                              rows={3}
-                              className="mt-1"
-                              placeholder="Tuliskan catatan perbaikan dan feedback penguji…"
-                              value={f.state.value}
-                              onChange={(e) => f.handleChange(e.target.value)}
+                              value={scheduledAtInput}
+                              onChange={(e) => setScheduledAtInput(e.target.value)}
+                              required
                             />
                           </div>
+                          <div>
+                            <Label className="text-xs font-semibold">Ruang / Link Seminar (Opsional)</Label>
+                            <Input
+                              className="mt-1"
+                              placeholder="mis. Ruang Sidang 2 / Link Zoom"
+                              value={locationInput}
+                              onChange={(e) => setLocationInput(e.target.value)}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <Label className="text-xs font-semibold">Dosen Penguji 1</Label>
+                            <Select
+                              className="mt-1"
+                              value={examiner1Id}
+                              onChange={(e) => setExaminer1Id(e.target.value)}
+                              required
+                            >
+                              <option value="">-- Pilih Penguji 1 --</option>
+                              {lecturersQuery.data?.map((l: any) => {
+                                const isSup = selectedSeminar.supervisors?.some((sp: any) => sp.lecturerId === l.id);
+                                return (
+                                  <option key={l.id} value={l.id}>
+                                    {l.name}{isSup ? " (Pembimbing)" : ""}
+                                  </option>
+                                );
+                              })}
+                            </Select>
+                          </div>
+                          <div>
+                            <Label className="text-xs font-semibold">Dosen Penguji 2</Label>
+                            <Select
+                              className="mt-1"
+                              value={examiner2Id}
+                              onChange={(e) => setExaminer2Id(e.target.value)}
+                              required
+                            >
+                              <option value="">-- Pilih Penguji 2 --</option>
+                              {lecturersQuery.data?.map((l: any) => {
+                                const isSup = selectedSeminar.supervisors?.some((sp: any) => sp.lecturerId === l.id);
+                                return (
+                                  <option key={l.id} value={l.id}>
+                                    {l.name}{isSup ? " (Pembimbing)" : ""}
+                                  </option>
+                                );
+                              })}
+                            </Select>
+                          </div>
+                        </div>
+
+                        <Button
+                          type="submit"
+                          className="w-full sm:w-auto self-start"
+                          disabled={assignSeminar.isPending || !scheduledAtInput || !examiner1Id || !examiner2Id}
+                        >
+                          {assignSeminar.isPending
+                            ? "Menyimpan Penugasan…"
+                            : selectedSeminar.scheduledAt
+                              ? "Perbarui Penguji & Jadwal Seminar"
+                              : "Tetapkan Penguji & Jadwal Seminar"}
+                        </Button>
+
+                        {assignSeminar.error && (
+                          <p className="text-xs text-destructive">{assignSeminar.error.message}</p>
                         )}
-                      </evaluationForm.Field>
+                      </form>
+                    </CardContent>
+                  </Card>
+                )}
 
-                      <Button
-                        type="submit"
-                        className="w-full sm:w-auto self-start"
-                        disabled={evaluateSeminar.isPending}
+                {/* Form Penilaian Dosen Pembimbing & Penguji */}
+                {selectedSeminar.status === "MENUNGGU_PENUGASAN" ? (
+                  <Card className="shadow-xs border-amber-200 bg-amber-50/50">
+                    <CardContent className="p-4 text-xs text-amber-900 flex items-start gap-2.5">
+                      <Info size={16} className="shrink-0 text-amber-700 mt-0.5" />
+                      <div>
+                        <span className="font-bold block">Penilaian Belum Dapat Dilakukan</span>
+                        Dosen penguji dan tanggal seminar wajib ditetapkan terlebih dahulu oleh Kepala Prodi, Koordinator Tesis, Admin Prodi, atau Admin TI sebelum pembimbing & penguji memberikan penilaian.
+                      </div>
+                    </CardContent>
+                  </Card>
+                ) : selectedSeminar.canEvaluate ? (
+                  <Card className="shadow-xs border-border">
+                    <CardHeader className="p-4 sm:p-5 pb-2">
+                      <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+                        <ShieldCheck size={18} className="text-primary" /> Formulir Penilaian Seminar (Pembimbing & Penguji)
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-4 sm:p-5 pt-2">
+                      <form
+                        className="flex flex-col gap-4"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          evaluationForm.handleSubmit();
+                        }}
                       >
-                        {evaluateSeminar.isPending ? "Menyimpan Penilaian…" : "Simpan Penilaian Penguji"}
-                      </Button>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          <evaluationForm.Field name="theoryMasteryScore">
+                            {(f) => (
+                              <div>
+                                <Label className="text-xs font-semibold">Penguasaan Teori & Konsep (1 - 5)</Label>
+                                <Select
+                                  className="mt-1"
+                                  value={String(f.state.value)}
+                                  onChange={(e) => f.handleChange(Number(e.target.value))}
+                                >
+                                  {SCORES.map((s) => (
+                                    <option key={s} value={s}>
+                                      {s} — {s === 5 ? "Sangat Baik" : s === 4 ? "Baik" : s === 3 ? "Cukup" : s === 2 ? "Kurang" : "Sangat Kurang"}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                            )}
+                          </evaluationForm.Field>
 
-                      {evaluateSeminar.error && (
-                        <p className="text-xs text-destructive">{evaluateSeminar.error.message}</p>
-                      )}
-                    </form>
-                  </CardContent>
-                </Card>
+                          <evaluationForm.Field name="methodologyScore">
+                            {(f) => (
+                              <div>
+                                <Label className="text-xs font-semibold">Metodologi Riset (1 - 5)</Label>
+                                <Select
+                                  className="mt-1"
+                                  value={String(f.state.value)}
+                                  onChange={(e) => f.handleChange(Number(e.target.value))}
+                                >
+                                  {SCORES.map((s) => (
+                                    <option key={s} value={s}>
+                                      {s} — {s === 5 ? "Sangat Baik" : s === 4 ? "Baik" : s === 3 ? "Cukup" : s === 2 ? "Kurang" : "Sangat Kurang"}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                            )}
+                          </evaluationForm.Field>
+
+                          <evaluationForm.Field name="writingQualityScore">
+                            {(f) => (
+                              <div>
+                                <Label className="text-xs font-semibold">Kualitas Penulisan (1 - 5)</Label>
+                                <Select
+                                  className="mt-1"
+                                  value={String(f.state.value)}
+                                  onChange={(e) => f.handleChange(Number(e.target.value))}
+                                >
+                                  {SCORES.map((s) => (
+                                    <option key={s} value={s}>
+                                      {s} — {s === 5 ? "Sangat Baik" : s === 4 ? "Baik" : s === 3 ? "Cukup" : s === 2 ? "Kurang" : "Sangat Kurang"}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                            )}
+                          </evaluationForm.Field>
+                        </div>
+
+                        <evaluationForm.Field name="decision">
+                          {(f) => (
+                            <div>
+                              <Label className="text-xs font-semibold">Keputusan Akhir Penilai</Label>
+                              <Select
+                                className="mt-1"
+                                value={f.state.value}
+                                onChange={(e) => f.handleChange(e.target.value as any)}
+                              >
+                                <option value="LULUS">Lulus</option>
+                                <option value="LULUS_DENGAN_REVISI">Lulus dengan Catatan Revisi</option>
+                                <option value="TIDAK_LULUS">Tidak Lulus (Perlu Mengulang)</option>
+                              </Select>
+                            </div>
+                          )}
+                        </evaluationForm.Field>
+
+                        <evaluationForm.Field name="comments">
+                          {(f) => (
+                            <div>
+                              <Label className="text-xs font-semibold">Catatan & Masukan Penilai</Label>
+                              <Textarea
+                                rows={3}
+                                className="mt-1"
+                                placeholder="Tuliskan catatan perbaikan dan feedback…"
+                                value={f.state.value}
+                                onChange={(e) => f.handleChange(e.target.value)}
+                              />
+                            </div>
+                          )}
+                        </evaluationForm.Field>
+
+                        <Button
+                          type="submit"
+                          className="w-full sm:w-auto self-start"
+                          disabled={evaluateSeminar.isPending}
+                        >
+                          {evaluateSeminar.isPending ? "Menyimpan Penilaian…" : "Simpan Penilaian Seminar"}
+                        </Button>
+
+                        {evaluateSeminar.error && (
+                          <p className="text-xs text-destructive">{evaluateSeminar.error.message}</p>
+                        )}
+                      </form>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <Card className="shadow-xs border-border">
+                    <CardContent className="p-4 text-xs text-muted-foreground">
+                      {selectedSeminar.status === "SELESAI"
+                        ? "Seluruh pembimbing dan penguji telah selesai memberikan penilaian."
+                        : "Anda sudah memberikan penilaian atau tidak termasuk tim pembimbing/penguji untuk seminar ini."}
+                    </CardContent>
+                  </Card>
+                )}
               </div>
             )}
           </div>

@@ -70,6 +70,37 @@ export const auth = {
     localStorage.setItem(ACTIVE_ROLE_KEY, r);
   },
 
+  // Pastikan sita_role & sita_role_active terisi jika hanya token yang dipindahkan
+  ensureRoles(roles?: string[], active?: string): boolean {
+    if (!auth.token) return false;
+    const rawRole = localStorage.getItem(ROLE_KEY);
+    const rawActive = localStorage.getItem(ACTIVE_ROLE_KEY);
+
+    let list: string[] = [];
+    if (rawRole) {
+      try {
+        const parsed = JSON.parse(rawRole);
+        if (Array.isArray(parsed)) list = parsed.map(String).filter(Boolean);
+        else if (parsed) list = [String(parsed)];
+      } catch {
+        list = [rawRole];
+      }
+    }
+    if (list.length === 0 && Array.isArray(roles)) {
+      list = roles.filter(Boolean);
+    }
+    if (list.length === 0 && active) {
+      list = [active];
+    }
+
+    const activeRole = rawActive || active || list[0] || "";
+    if (list.length === 0 || !activeRole) return false;
+
+    if (!rawRole) localStorage.setItem(ROLE_KEY, JSON.stringify(list));
+    if (!rawActive) localStorage.setItem(ACTIVE_ROLE_KEY, activeRole);
+    return true;
+  },
+
   clear() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(ROLE_KEY);

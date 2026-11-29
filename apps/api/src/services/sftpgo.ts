@@ -10,7 +10,7 @@ export function isSftpGoConfigured(): boolean {
   return Boolean(url && user && password);
 }
 
-let cachedToken: { token: string; expiresAt: number } | null = null;
+let cachedToken: { key: string; token: string; expiresAt: number } | null = null;
 
 async function getUserToken(forceRefresh = false): Promise<string> {
   const { url, user, password } = getConfig();
@@ -18,8 +18,9 @@ async function getUserToken(forceRefresh = false): Promise<string> {
     throw new Error("Konfigurasi SFTPGO_URL, SFTPGO_USER, atau SFTPGO_PASSWORD belum diisi");
   }
 
+  const key = `${url}|${user}|${password}`;
   const now = Date.now();
-  if (!forceRefresh && cachedToken && cachedToken.expiresAt - 60_000 > now) {
+  if (!forceRefresh && cachedToken && cachedToken.key === key && cachedToken.expiresAt - 60_000 > now) {
     return cachedToken.token;
   }
 
@@ -36,7 +37,7 @@ async function getUserToken(forceRefresh = false): Promise<string> {
 
   const data = (await res.json()) as { access_token: string; expires_at?: string };
   const expiresAt = data.expires_at ? Date.parse(data.expires_at) : now + 10 * 60_000;
-  cachedToken = { token: data.access_token, expiresAt: Number.isNaN(expiresAt) ? now + 10 * 60_000 : expiresAt };
+  cachedToken = { key, token: data.access_token, expiresAt: Number.isNaN(expiresAt) ? now + 10 * 60_000 : expiresAt };
   return cachedToken.token;
 }
 
@@ -47,7 +48,7 @@ async function sftpgoFetch(pathAndQuery: string, init: RequestInit = {}, retryAu
   headers.set("Authorization", `Bearer ${token}`);
 
   const res = await fetch(`${url}${pathAndQuery}`, { ...init, headers });
-  if (res.status === 401 && retryAuth) {
+  if ((res.status === 401 || res.status === 403) && retryAuth) {
     cachedToken = null;
     return sftpgoFetch(pathAndQuery, init, false);
   }

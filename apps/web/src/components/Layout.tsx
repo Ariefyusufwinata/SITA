@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, ClipboardCheck, Compass, FileCode2, GraduationCap, LayoutDashboard, LogOut, Menu, Presentation, X } from "lucide-react";
@@ -19,6 +19,12 @@ export function Layout() {
   const { data: me } = useMe();
   const nav = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (me) {
+      auth.ensureRoles(me.roles, me.role);
+    }
+  }, [me]);
 
   // Privilege Escalation vector: memprioritaskan role dari storage (sita_role)
   const role = (auth.role as Role | null) ?? me?.role;

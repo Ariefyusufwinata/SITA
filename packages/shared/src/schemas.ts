@@ -69,6 +69,19 @@ export const seminarSubmissionSchema = z.object({
 });
 export type SeminarSubmissionInput = z.infer<typeof seminarSubmissionSchema>;
 
+export const seminarAssignSchema = z
+  .object({
+    scheduledAt: z.string().min(1, "Tanggal & waktu seminar wajib diisi"),
+    location: z.string().default(""),
+    examiner1Id: z.string().uuid("Pilih Dosen Penguji 1"),
+    examiner2Id: z.string().uuid("Pilih Dosen Penguji 2"),
+  })
+  .refine((v) => v.examiner1Id !== v.examiner2Id, {
+    message: "Dosen Penguji 1 dan Penguji 2 harus berbeda",
+    path: ["examiner2Id"],
+  });
+export type SeminarAssignInput = z.infer<typeof seminarAssignSchema>;
+
 export const seminarEvaluationSchema = z.object({
   seminarId: z.string().uuid("Pilih seminar yang valid"),
   theoryMasteryScore: score,

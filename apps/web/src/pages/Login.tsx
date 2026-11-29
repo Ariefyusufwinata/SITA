@@ -1,11 +1,45 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { auth, unwrap } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { auth } from "@/lib/api";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@/components/ui";
 
 export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [checkingSession, setCheckingSession] = useState(() => Boolean(auth.token));
+
+  useEffect(() => {
+    const token = auth.token;
+    if (!token) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+        if (auth.role) headers["X-User-Role"] = auth.role;
+        const res = await fetch("/api/auth/me", { headers });
+        if (!res.ok) {
+          auth.clear();
+          if (!cancelled) setCheckingSession(false);
+          return;
+        }
+        const me = (await res.json()) as { role?: string; roles?: string[] };
+        const hasValidRoles = auth.ensureRoles(me.roles, me.role);
+        if (hasValidRoles && auth.roles.length > 0 && auth.activeRole) {
+          location.replace("/");
+          return;
+        }
+        auth.clear();
+      } catch {
+        // Jika API gagal dihubungi, tetap tampilkan halaman login
+      }
+      if (!cancelled) setCheckingSession(false);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const users = useQuery({
     queryKey: ["dev-users"],
@@ -59,6 +93,14 @@ export function LoginPage() {
       location.href = "/";
     },
   });
+
+  if (checkingSession) {
+    return (
+      <div className="mx-auto max-w-xl px-3 py-12 text-center text-sm text-muted-foreground">
+        Memeriksa sesi login…
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-xl px-3 py-6 sm:px-6">
@@ -130,9 +172,11 @@ export function LoginPage() {
                 <div className="text-xs text-muted-foreground mt-0.5">
                   Username: <span className="font-mono text-primary font-semibold">{u.username}</span>
                 </div>
-                <div className="text-xs text-muted-foreground">
-                  Password: <span className="font-mono text-foreground">{u.defaultPassword}</span>
-                </div>
+                {u.defaultPassword && (
+                  <div className="text-xs text-muted-foreground">
+                    Password: <span className="font-mono text-foreground">{u.defaultPassword}</span>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-1.5 sm:gap-2 mt-2">
                   {u.roles.map((r) => (
                     <Button

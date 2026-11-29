@@ -2,6 +2,7 @@ import { db, pool } from "./index";
 import * as s from "./schema";
 import { ROLE_CODES, ROLE_LABELS } from "@sita/shared";
 import { sql } from "drizzle-orm";
+import { hashPassword } from "../lib";
 
 async function main() {
   console.log("Reset & seed data…");
@@ -20,8 +21,8 @@ async function main() {
   const roleRows = await db.insert(s.roles).values(ROLE_CODES.map((code) => ({ code, name: ROLE_LABELS[code] }))).returning();
   const roleId = (c: string) => roleRows.find((r) => r.code === c)!.id;
 
-  const mk = async (name: string, username: string, email: string, passwordHash?: string) =>
-    (await db.insert(s.users).values({ name, username, email, passwordHash }).returning())[0];
+  const mk = async (name: string, username: string, email: string, plainPassword?: string) =>
+    (await db.insert(s.users).values({ name, username, email, password: plainPassword ? hashPassword(plainPassword) : null }).returning())[0];
   const grant = (userId: string, codes: (typeof ROLE_CODES)[number][]) =>
     db.insert(s.userRoles).values(codes.map((c) => ({ userId, roleId: roleId(c), scopeId: program.id })));
 
@@ -38,12 +39,29 @@ async function main() {
   const uD1 = await mk("Dr. Budi Santoso, M.T.", "budisantoso", "budi.santoso@telkomuniversity.ac.id", "budisantoso@19800101");
   const uD2 = await mk("Prof. Dewi Anggraini, Ph.D.", "dewianggraini", "dewi.anggraini@telkomuniversity.ac.id", "dewianggraini@19750505");
   const uD3 = await mk("Dr. Hendra Gunawan, M.Kom. (Belum Ada Bimbingan)", "hendragunawan", "hendra.gunawan@telkomuniversity.ac.id", "hendragunawan@19850601");
+  const uD4 = await mk("Dr. Agus Setiawan, S.T., M.T.", "agussetiawan", "agus.setiawan@telkomuniversity.ac.id", "agussetiawan@19820312");
+  const uD5 = await mk("Dr. Ratna Sari, M.Kom.", "ratnasari", "ratna.sari@telkomuniversity.ac.id", "ratnasari@19840718");
+  const uD6 = await mk("Ir. Fajar Nugroho, Ph.D.", "fajarnugroho", "fajar.nugroho@telkomuniversity.ac.id", "fajarnugroho@19791125");
+  const uD7 = await mk("Dr. Maya Kusuma, M.T.", "mayakusuma", "maya.kusuma@telkomuniversity.ac.id", "mayakusuma@19860409");
+  const uD8 = await mk("Dr. Rizki Ramadhan, M.Sc.", "rizkiramadhan", "rizki.ramadhan@telkomuniversity.ac.id", "rizkiramadhan@19880915");
   const [lc1] = await db.insert(s.lecturers).values({ userId: uD1.id, nip: "19800101", nidn: "0401018001", programId: program.id, expertise: "Digital Forensics, Malware Analysis", isActiveSupervisor: true, quota: 4 }).returning();
   const [lc2] = await db.insert(s.lecturers).values({ userId: uD2.id, nip: "19750505", nidn: "0405057501", programId: program.id, expertise: "Network Security, Cryptography", isActiveSupervisor: true, quota: 3 }).returning();
   const [lc3] = await db.insert(s.lecturers).values({ userId: uD3.id, nip: "19850601", nidn: "0401068501", programId: program.id, expertise: "Cloud Security, AI Safety", isActiveSupervisor: true, quota: 3 }).returning();
+  await db.insert(s.lecturers).values([
+    { userId: uD4.id, nip: "19820312", nidn: "0412038201", programId: program.id, expertise: "Intrusion Detection, Network Forensics", isActiveSupervisor: true, quota: 4 },
+    { userId: uD5.id, nip: "19840718", nidn: "0418078401", programId: program.id, expertise: "Applied Cryptography, Blockchain Security", isActiveSupervisor: true, quota: 4 },
+    { userId: uD6.id, nip: "19791125", nidn: "0425117901", programId: program.id, expertise: "IoT Security, Hardware Forensics", isActiveSupervisor: true, quota: 4 },
+    { userId: uD7.id, nip: "19860409", nidn: "0409048601", programId: program.id, expertise: "Threat Intelligence, Malware Reverse Engineering", isActiveSupervisor: true, quota: 4 },
+    { userId: uD8.id, nip: "19880915", nidn: "0415098801", programId: program.id, expertise: "Web & API Security, Penetration Testing", isActiveSupervisor: true, quota: 4 },
+  ]);
   await grant(uD1.id, ["PEMBIMBING", "KOORDINATOR", "KEPALA_PRODI", "PENGUJI", "ADMIN_PRODI"]);
   await grant(uD2.id, ["PEMBIMBING", "PENGUJI"]);
   await grant(uD3.id, ["PEMBIMBING"]);
+  await grant(uD4.id, ["PEMBIMBING", "PENGUJI"]);
+  await grant(uD5.id, ["PEMBIMBING", "PENGUJI"]);
+  await grant(uD6.id, ["PEMBIMBING", "PENGUJI"]);
+  await grant(uD7.id, ["PEMBIMBING", "PENGUJI"]);
+  await grant(uD8.id, ["PEMBIMBING", "PENGUJI"]);
 
   // Staf (Username murni huruf kecil tanpa titik/angka/karakter khusus)
   const uA1 = await mk("Rina Wulandari (Admin Prodi)", "rinawulandari", "admin.prodi@telkomuniversity.ac.id", "rinawulandari@adminprodi");
@@ -63,7 +81,7 @@ async function main() {
   ]);
 
   await db.insert(s.academicPolicies).values({ programId: program.id, termId: term.id, version: 1, effectiveDate: from,
-    rulesJson: { min_bimbingan: 8, jarak_hari_bimbingan: 7, syarat_tahap: { SEMINAR: { min_bimbingan_disetujui: 8 } } } });
+    rulesJson: { min_bimbingan: 4, jarak_hari_bimbingan: 7, syarat_tahap: { SEMINAR: { min_bimbingan_disetujui: 4 } } } });
 
   // Master kegiatan
   await db.insert(s.activityTypes).values([

@@ -65,7 +65,7 @@ export const documentRoutes = new Hono<Env>()
         owner: true,
         thesis: { with: { student: { with: { user: true } } } },
         versions: {
-          orderBy: desc(s.documentVersions.versionNo),
+          orderBy: desc(s.documentVersions.uploadedAt),
           with: { uploader: true },
         },
       },
@@ -83,10 +83,9 @@ export const documentRoutes = new Hono<Env>()
           ownerUserId: doc.ownerUserId,
           ownerName: doc.owner?.name ?? "-",
           createdAt: doc.createdAt.toISOString(),
-          latestVersion: latest
+          file: latest
             ? {
                 id: latest.id,
-                versionNo: latest.versionNo,
                 fileName: latest.fileName,
                 mimeType: latest.mimeType,
                 sizeBytes: latest.sizeBytes,
@@ -95,7 +94,6 @@ export const documentRoutes = new Hono<Env>()
                 uploadedAt: latest.uploadedAt.toISOString(),
               }
             : null,
-          versionsCount: doc.versions.length,
         };
       })
     );
@@ -115,7 +113,7 @@ export const documentRoutes = new Hono<Env>()
     }
   })
 
-  // 3. Upload file baru atau versi baru ke SFTPGo
+  // 3. Upload file baru ke SFTPGo
   .post("/upload", async (c) => {
     if (!isSftpGoConfigured()) {
       return c.json({ error: "Storage SFTPGo belum dikonfigurasi di environment server" }, 503);
@@ -137,7 +135,6 @@ export const documentRoutes = new Hono<Env>()
 
     const category = sanitizeCategory(typeof form["category"] === "string" ? form["category"] : "UMUM");
     const rawTitle = typeof form["title"] === "string" ? form["title"].trim() : "";
-    const documentIdParam = typeof form["documentId"] === "string" ? form["documentId"].trim() : "";
     let thesisId: string | null = typeof form["thesisId"] === "string" && form["thesisId"].trim() ? form["thesisId"].trim() : null;
 
     if (!thesisId && u.role === "MAHASISWA") {
@@ -159,39 +156,21 @@ export const documentRoutes = new Hono<Env>()
       return c.json({ error: err?.message ?? "Gagal mengunggah file ke SFTPGo" }, 502);
     }
 
-    let docId = documentIdParam;
-    let nextVersionNo = 1;
+    const [created] = await db
+      .insert(s.documents)
+      .values({
+        ownerUserId: u.sub,
+        thesisId,
+        category,
+        title: rawTitle || rawFile.name,
+      })
+      .returning();
 
-    if (docId) {
-      const existing = await db.query.documents.findFirst({
-        where: eq(s.documents.id, docId),
-        with: { versions: { orderBy: desc(s.documentVersions.versionNo) } },
-      });
-      if (!existing) {
-        return c.json({ error: "Dokumen tujuan tidak ditemukan" }, 404);
-      }
-      if (existing.ownerUserId !== u.sub && u.role !== "ADMIN_TI") {
-        return c.json({ error: "Tidak memiliki izin memperbarui dokumen ini" }, 403);
-      }
-      nextVersionNo = (existing.versions[0]?.versionNo ?? 0) + 1;
-    } else {
-      const [created] = await db
-        .insert(s.documents)
-        .values({
-          ownerUserId: u.sub,
-          thesisId,
-          category,
-          title: rawTitle || rawFile.name,
-        })
-        .returning();
-      docId = created.id;
-    }
-
-    const [version] = await db
+    const [savedFile] = await db
       .insert(s.documentVersions)
       .values({
-        documentId: docId,
-        versionNo: nextVersionNo,
+        documentId: created.id,
+        versionNo: 1,
         fileName: rawFile.name,
         mimeType: rawFile.type || "application/octet-stream",
         sizeBytes: rawFile.size,
@@ -202,8 +181,7 @@ export const documentRoutes = new Hono<Env>()
       })
       .returning();
 
-    await audit(u.sub, "DOCUMENT_UPLOAD", "document", docId, {
-      versionNo: nextVersionNo,
+    await audit(u.sub, "DOCUMENT_UPLOAD", "document", created.id, {
       fileName: rawFile.name,
       category,
       objectKey,
@@ -211,19 +189,18 @@ export const documentRoutes = new Hono<Env>()
 
     return c.json(
       {
-        id: docId,
-        title: rawTitle || rawFile.name,
+        id: created.id,
+        title: created.title,
         category,
-        version: {
-          id: version.id,
-          versionNo: version.versionNo,
-          fileName: version.fileName,
-          mimeType: version.mimeType,
-          sizeBytes: version.sizeBytes,
-          objectKey: version.objectKey,
-          uploadedAt: version.uploadedAt.toISOString(),
+        file: {
+          id: savedFile.id,
+          fileName: savedFile.fileName,
+          mimeType: savedFile.mimeType,
+          sizeBytes: savedFile.sizeBytes,
+          objectKey: savedFile.objectKey,
+          uploadedAt: savedFile.uploadedAt.toISOString(),
         },
-        downloadUrl: `/api/documents/${docId}/download`,
+        downloadUrl: `/api/documents/${created.id}/download`,
       },
       201
     );

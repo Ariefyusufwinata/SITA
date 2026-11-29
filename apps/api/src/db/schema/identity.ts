@@ -8,7 +8,7 @@ export const users = pgTable("users", {
   name: varchar("name", { length: 200 }).notNull(),
   username: varchar("username", { length: 100 }).unique(),
   email: varchar("email", { length: 255 }).notNull().unique(),
-  passwordHash: text("password_hash"), // nullable: dev login
+  password: text("password"),
   active: boolean("active").notNull().default(true),
   createdAt: createdAt(),
 }, (t) => [index("users_username_idx").on(t.username)]);

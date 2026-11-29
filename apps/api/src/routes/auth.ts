@@ -5,7 +5,7 @@ import { eq, or } from "drizzle-orm";
 import { devLoginSchema, ROLE_LABELS } from "@sita/shared";
 import { db, schema as s } from "../db";
 import { authenticate, JWT_SECRET } from "../middleware/auth";
-import { audit, type Env, type RoleCode } from "../lib";
+import { audit, verifyPassword, type Env, type RoleCode } from "../lib";
 
 async function rolesOf(userId: string): Promise<RoleCode[]> {
   const rows = await db.query.userRoles.findMany({ where: eq(s.userRoles.userId, userId), with: { role: true } });
@@ -21,7 +21,6 @@ export const authRoutes = new Hono<Env>()
       name: u.name,
       username: u.username,
       email: u.email,
-      defaultPassword: u.passwordHash,
       nim: u.student?.nim ?? null,
       nip: u.lecturer?.nip ?? null,
       roles: u.userRoles.map((r) => ({ code: r.role.code, label: ROLE_LABELS[r.role.code] })),
@@ -76,8 +75,8 @@ export const authRoutes = new Hono<Env>()
 
     if (!user) return c.json({ error: "Username tidak ditemukan" }, 404);
 
-    // Verifikasi password (cocok dengan password_hash di database)
-    const valid = user.passwordHash ? user.passwordHash === password : true;
+    // Verifikasi password (cocok dengan kolom password di database)
+    const valid = user.password ? verifyPassword(password, user.password) : true;
     if (!valid) return c.json({ error: "Password salah" }, 401);
 
     const roles = await rolesOf(user.id);
