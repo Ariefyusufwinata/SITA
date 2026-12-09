@@ -7,7 +7,7 @@ Hasil peninjauan menyeluruh terhadap kode sumber monorepo **SITA** (`apps/api`, 
 > [!IMPORTANT]
 > Beberapa kerentanan tambahan pada Bagian B (seperti bypass password `null`, kebocoran data lintas peran pada endpoint daftar tesis/seminar, unggahan berkas tanpa filter di modul dokumen, serta potensi `TRUNCATE` otomatis saat startup) sebaiknya segera diperbaiki meskipun aplikasi dijalankan sebagai lingkungan laboratorium.
 
-> **Status remediasi:** seluruh temuan A1–A6 dan B1–B8 telah dimitigasi pada kode saat ini. Ringkasan implementasi, alur **Payload Encryption**, dan **Authenticator 2FA** tersedia di [REMEDIATION_REPORT.md](REMEDIATION_REPORT.md) beserta diagram [`SITA_SECURITY_ARCHITECTURE.drawio`](SITA_SECURITY_ARCHITECTURE.drawio).
+> **Status remediasi:** seluruh temuan A1–A6 dan B1–B8 telah dimitigasi pada kode saat ini. Ringkasan implementasi tersedia di [REMEDIATION_REPORT.md](REMEDIATION_REPORT.md); detail arsitektur keamanan per layanan (login, payload, 2FA, otorisasi, dokumen, infrastruktur) ada di [SECURITY_ARCHITECTURE.md](SECURITY_ARCHITECTURE.md) beserta diagram [`SITA_SECURITY_ARCHITECTURE.drawio`](SITA_SECURITY_ARCHITECTURE.drawio).
 
 ---
 

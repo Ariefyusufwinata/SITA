@@ -8,9 +8,10 @@ Dokumen ini merangkum **hasil remediasi aplikasi SITA** dari kondisi *Security L
 Dokumen terkait:
 
 - [AUDIT_SECURITY.md](AUDIT_SECURITY.md) — temuan audit dan rencana kontrol.
+- [SECURITY_ARCHITECTURE.md](SECURITY_ARCHITECTURE.md) — arsitektur keamanan per layanan: login, payload, 2FA, otorisasi, dokumen, infrastruktur.
 - [VULNERABILITY_CATALOG.md](VULNERABILITY_CATALOG.md) — katalog titik uji laboratorium.
 - [LOGIN_ACCOUNTS.md](LOGIN_ACCOUNTS.md) — akun uji dan catatan Authenticator.
-- `SITA_SECURITY_ARCHITECTURE.drawio` — diagram arsitektur, alur payload encryption, dan alur 2FA.
+- `SITA_SECURITY_ARCHITECTURE.drawio` — diagram 7 halaman untuk setiap layanan keamanan.
 
 > [!NOTE]
 > Status pada dokumen ini merepresentasikan implementasi kode saat ini. Seluruh pemeriksaan tipe (`bun run typecheck`), build web (`bun run --filter @sita/web build`), dan verifikasi tunnel (`bun run crypto:verify`) lulus.
@@ -55,38 +56,30 @@ Dokumen terkait:
 
 ---
 
-## 3. Arsitektur Keamanan
+## 3. Arsitektur Keamanan (Ringkas)
 
-Alur ringkas:
+Detail penerapan keamanan **per layanan** tersedia di [SECURITY_ARCHITECTURE.md](SECURITY_ARCHITECTURE.md):
 
-```
-Browser (React SPA)
-   │  HTTPS + HttpOnly cookie
-   │  POST /api/_rpc  (paket biner terenkripsi)
-   ▼
-Nginx / Vite Proxy  ── CSP, security headers, TLS termination
-   │  proxy /api
-   ▼
-API Hono
-   ├─ secureHeaders + CORS allowlist
-   ├─ payloadEncryptionMiddleware
-   ├─ rpcGatewayHandler  ── dispatch in-process ke route asli
-   ├─ authenticate + requireRole
-   └─ routes (auth, thesis, logbooks, documents, ...)
-   │
-   ├──────────────► PostgreSQL (users, roles, audit, TOTP secret terenkripsi)
-   └──────────────► SFTPGo (dokumen; magic bytes + path normalize)
-```
+- Layanan Login & Sesi
+- Layanan Payload Encryption
+- Layanan Authenticator 2FA
+- Layanan Otorisasi RBAC / ABAC
+- Layanan Keamanan Dokumen
+- Infrastruktur & Transport
 
-Detail visual tersedia pada:
+Setiap bagian menjelaskan **cara kerja**, **data yang dipertukarkan**, dan **bagaimana data ditransmisikan**.
 
-- **Page 1** `Arsitektur Keamanan`
-- **Page 2** `Payload Encryption`
-- **Page 3** `Authenticator 2FA`
+Diagram visual ada di [`SITA_SECURITY_ARCHITECTURE.drawio`](SITA_SECURITY_ARCHITECTURE.drawio) dengan 7 halaman:
 
-di file [`SITA_SECURITY_ARCHITECTURE.drawio`](SITA_SECURITY_ARCHITECTURE.drawio).
+1. Peta Layanan Keamanan
+2. Login & Sesi
+3. Payload Encryption
+4. Authenticator 2FA
+5. Otorisasi RBAC / ABAC
+6. Keamanan Dokumen
+7. Infrastruktur & Transport
 
-> Buka file `.drawio` dengan **draw.io Desktop** atau [app.diagrams.net](https://app.diagrams.net). File berisi 4 halaman: arsitektur keamanan, payload encryption, authenticator 2FA, dan peta remediasi.
+> Buka file `.drawio` dengan **draw.io Desktop** atau [app.diagrams.net](https://app.diagrams.net).
 
 ---
 

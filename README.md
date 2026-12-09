@@ -30,7 +30,7 @@ Seluruh temuan pada [docs/AUDIT_SECURITY.md](docs/AUDIT_SECURITY.md) dan katalog
 | **Validasi Berkas & Anti-XSS** | Unggahan dokumen memverifikasi ekstensi sekaligus tanda tangan biner (*magic bytes* PDF, PNG, JPEG, OOXML, TXT bersih), menolak SVG/HTML/skrip aktif, menyertakan `Content-Security-Policy: sandbox` & `nosniff`, serta memvalidasi protokol URL proposal (`http`/`https`). |
 | **Integritas Transaksi & Infrastruktur** | Pemilihan topik menggunakan transaksi PostgreSQL dengan `SELECT ... FOR UPDATE` untuk mencegah *race condition* kuota, pengajuan topik mandiri memerlukan persetujuan dosen, SFTPGo dilindungi dari *path traversal*, `init.ts` tidak lagi memicu `TRUNCATE` saat gagal konek, dan container API berjalan sebagai user non-root (`bun`). |
 
-> **Dokumentasi remediasi & diagram:** lihat [docs/REMEDIATION_REPORT.md](docs/REMEDIATION_REPORT.md) dan [docs/SITA_SECURITY_ARCHITECTURE.drawio](docs/SITA_SECURITY_ARCHITECTURE.drawio).
+> **Dokumentasi remediasi & arsitektur keamanan:** lihat [docs/REMEDIATION_REPORT.md](docs/REMEDIATION_REPORT.md), [docs/SECURITY_ARCHITECTURE.md](docs/SECURITY_ARCHITECTURE.md), dan diagram [docs/SITA_SECURITY_ARCHITECTURE.drawio](docs/SITA_SECURITY_ARCHITECTURE.drawio).
 
 ## Docker
 Pastikan `.env` memiliki `POSTGRES_PASSWORD` dan `JWT_SECRET` (minimal 32 karakter):
