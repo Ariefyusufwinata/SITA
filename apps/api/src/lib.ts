@@ -1,5 +1,25 @@
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, schema as s } from "./db";
+
+export function hashPassword(plain: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const derived = scryptSync(plain, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPassword(plain: string, stored: string): boolean {
+  if (stored.startsWith("scrypt:")) {
+    const parts = stored.split(":");
+    if (parts.length !== 3) return false;
+    const [, salt, hashHex] = parts;
+    if (!salt || !hashHex) return false;
+    const derived = scryptSync(plain, salt, 64);
+    const expected = Buffer.from(hashHex, "hex");
+    return derived.length === expected.length && timingSafeEqual(derived, expected);
+  }
+  return stored === plain;
+}
 
 export type RoleCode = (typeof s.roleCodeEnum.enumValues)[number];
 export type SessionUser = { sub: string; name: string; role: RoleCode };
@@ -28,7 +48,7 @@ export async function activeTerm() {
 }
 export async function semesterTarget(): Promise<number> {
   const term = await activeTerm();
-  if (!term) return 8;
+  if (!term) return 4;
   const p = await db.query.academicPolicies.findFirst({ where: eq(s.academicPolicies.termId, term.id), orderBy: (t, { desc }) => desc(t.version) });
-  return p?.rulesJson.min_bimbingan ?? 8;
+  return p?.rulesJson.min_bimbingan ?? 4;
 }

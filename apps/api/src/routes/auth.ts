@@ -5,7 +5,7 @@ import { eq, or } from "drizzle-orm";
 import { devLoginSchema, ROLE_LABELS } from "@sita/shared";
 import { db, schema as s } from "../db";
 import { authenticate, JWT_SECRET } from "../middleware/auth";
-import { audit, type Env, type RoleCode } from "../lib";
+import { audit, verifyPassword, type Env, type RoleCode } from "../lib";
 
 async function rolesOf(userId: string): Promise<RoleCode[]> {
   const rows = await db.query.userRoles.findMany({ where: eq(s.userRoles.userId, userId), with: { role: true } });
@@ -21,7 +21,6 @@ export const authRoutes = new Hono<Env>()
       name: u.name,
       username: u.username,
       email: u.email,
-      defaultPassword: u.passwordHash,
       nim: u.student?.nim ?? null,
       nip: u.lecturer?.nip ?? null,
       roles: u.userRoles.map((r) => ({ code: r.role.code, label: ROLE_LABELS[r.role.code] })),
@@ -76,8 +75,8 @@ export const authRoutes = new Hono<Env>()
 
     if (!user) return c.json({ error: "Username tidak ditemukan" }, 404);
 
-    // Verifikasi password (cocok dengan password_hash di database)
-    const valid = user.passwordHash ? user.passwordHash === password : true;
+    // Verifikasi password (cocok dengan kolom password di database)
+    const valid = user.password ? verifyPassword(password, user.password) : true;
     if (!valid) return c.json({ error: "Password salah" }, 401);
 
     const roles = await rolesOf(user.id);
@@ -91,6 +90,25 @@ export const authRoutes = new Hono<Env>()
     return c.json({
       token,
       user: { id: user.id, name: user.name, username: user.username, email: user.email, role: activeRole, roles },
+    });
+  })
+  .post("/switch-role", authenticate, async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const role = body.role as RoleCode;
+    const u = c.get("user");
+    if (!role) return c.json({ error: "Peran wajib dipilih" }, 400);
+
+    const roles = await rolesOf(u.sub);
+    if (!roles.includes("ADMIN_TI") && !roles.includes(role)) {
+      return c.json({ error: `Akun Anda tidak memiliki peran ${ROLE_LABELS[role] ?? role}` }, 403);
+    }
+
+    const session = { sub: u.sub, name: u.name, role, exp: Math.floor(Date.now() / 1000) + 86400 };
+    const token = await sign(session, JWT_SECRET);
+    await audit(u.sub, "SWITCH_ROLE", "user", u.sub, { from: u.role, to: role });
+    return c.json({
+      token,
+      user: { id: u.sub, name: u.name, role, roles },
     });
   })
   .get("/me", authenticate, async (c) => {

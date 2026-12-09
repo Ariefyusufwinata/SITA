@@ -10,6 +10,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@hono/node-server": "^1.13.0",
+        "@hono/swagger-ui": "^0.6.2",
         "@hono/zod-validator": "^0.4.1",
         "@sita/shared": "workspace:*",
         "dotenv": "^16.4.5",
@@ -23,6 +24,16 @@
         "@types/node": "^22.0.0",
         "@types/pg": "^8.11.0",
         "drizzle-kit": "^0.28.0",
+        "typescript": "^5.6.0",
+      },
+    },
+    "apps/shared": {
+      "name": "@sita/shared",
+      "version": "0.0.1",
+      "dependencies": {
+        "zod": "^3.23.8",
+      },
+      "devDependencies": {
         "typescript": "^5.6.0",
       },
     },
@@ -55,16 +66,6 @@
         "tailwindcss": "^4.3.5",
         "typescript": "^5.9.3",
         "vite": "^8.3.8",
-      },
-    },
-    "packages/shared": {
-      "name": "@sita/shared",
-      "version": "0.0.1",
-      "dependencies": {
-        "zod": "^3.23.8",
-      },
-      "devDependencies": {
-        "typescript": "^5.6.0",
       },
     },
   },
@@ -129,6 +130,8 @@
 
     "@hono/node-server": ["@hono/node-server@1.19.19", "", { "peerDependencies": { "hono": "^4" } }, "sha512-Fy9R7PACOzHU9LDpfnuzVyuVYevKQRcEG2mZhmfc+DRdmayEd3RVfa2XOt2IgGcPNgA77Yk63KBszepcMFK5Ng=="],
 
+    "@hono/swagger-ui": ["@hono/swagger-ui@0.6.2", "", { "peerDependencies": { "hono": ">=4.0.0" } }, "sha512-EDLlBS+LwpAhhh5K45YH85Yyk9GJuD2E7rKdjTZsBObksXaBz+8jPsen5XZqOS9unw6H1CDq0LKzp0c51K6lsA=="],
+
     "@hono/zod-validator": ["@hono/zod-validator@0.4.3", "", { "peerDependencies": { "hono": ">=3.9.0", "zod": "^3.19.1" } }, "sha512-xIgMYXDyJ4Hj6ekm9T9Y27s080Nl9NXHcJkOvkXPhubOLj8hZkOL8pDnnXfvCf5xEE8Q4oMFenQUZZREUY2gqQ=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
@@ -185,7 +188,7 @@
 
     "@sita/api": ["@sita/api@workspace:apps/api"],
 
-    "@sita/shared": ["@sita/shared@workspace:packages/shared"],
+    "@sita/shared": ["@sita/shared@workspace:apps/shared"],
 
     "@sita/web": ["@sita/web@workspace:apps/web"],
 
