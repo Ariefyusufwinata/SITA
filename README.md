@@ -41,5 +41,15 @@ docker compose exec api bun src/db/seed.ts              # data awal (opsional un
 ```
 Buka http://localhost:3000 (Nginx menyajikan web dengan *Content-Security-Policy* & *security headers* serta memproxy `/api` ke container `api`).
 
+### Dokploy — Database Eksternal
+Gunakan `docker-compose.dokploy.yml` jika database berada di luar stack (managed DB / server lain). Compose ini **tidak menjalankan PostgreSQL lokal** dan **tidak memerlukan `POSTGRES_*`**.
+
+1. Di Dokploy, set **Compose Path** ke `./docker-compose.dokploy.yml`.
+2. Isi tab **Environment** dari [`.env.dokploy.example`](.env.dokploy.example).
+3. Wajib: `DATABASE_URL` dan `JWT_SECRET` (minimal 32 karakter).
+4. Jika `PAYLOAD_ENCRYPTION=true`, isi `PAYLOAD_PRIVATE_KEY` dan `VITE_PAYLOAD_PUBLIC_KEY` sebagai pasangan. Jika belum siap, set `PAYLOAD_ENCRYPTION=false`.
+5. Set `AUTO_SEED=true` pada deploy pertama (seed hanya jalan saat tabel `users` kosong), lalu boleh `false`.
+6. Pastikan database eksternal dapat dijangkau dari container dan lakukan backup sebelum deploy.
+
 ## Kredensial Akun Seed (Pengujian Lokal)
 Daftar lengkap seluruh 13 akun pengujian (Mahasiswa, Dosen Pembimbing/Penguji/Kaprodi/Koordinator, dan Admin) beserta NIM/NIP, email, kuota, dan kondisi data awalnya tersimpan di **[docs/LOGIN_ACCOUNTS.md](docs/LOGIN_ACCOUNTS.md)**.

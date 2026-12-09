@@ -1,4 +1,6 @@
 services:
+  # Untuk deployment Dokploy dengan database eksternal (tanpa DB lokal),
+  # gunakan docker-compose.dokploy.yml dan .env.dokploy.example.
   db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -23,6 +25,7 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-sita}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-sita_msf}}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET minimal 32 karakter wajib diisi di .env}
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
       PORT: "3000"
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ENABLE_DEV_AUTH: ${ENABLE_DEV_AUTH:-false}

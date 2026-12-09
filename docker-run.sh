@@ -37,6 +37,7 @@ case "${1:-up}" in
       -e NODE_ENV="${NODE_ENV:-production}" \
       -e DATABASE_URL="postgres://${PG_USER}:${POSTGRES_PASSWORD}@db:5432/${PG_DB}" \
       -e JWT_SECRET="$JWT_SECRET" \
+      -e TOTP_ENCRYPTION_KEY="${TOTP_ENCRYPTION_KEY:-}" \
       -e CORS_ORIGINS="${CORS_ORIGINS:-http://localhost:3000}" \
       -e ENABLE_DEV_AUTH="${ENABLE_DEV_AUTH:-false}" \
       -e AUTO_SEED="${AUTO_SEED:-false}" \
