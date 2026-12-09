@@ -6,6 +6,11 @@ const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const TOTP_PERIOD_SEC = 30;
 const TOTP_DIGITS = 6;
 
+/** Sakelar global Authenticator/TOTP. Default aktif; set AUTHENTICATOR_ENABLED=false untuk mematikan sementara. */
+export function isAuthenticatorEnabled(): boolean {
+  return (process.env.AUTHENTICATOR_ENABLED ?? "true").trim().toLowerCase() !== "false";
+}
+
 function getAtRestKey(): Buffer {
   const master = (process.env.TOTP_ENCRYPTION_KEY ?? "").trim() || JWT_SECRET;
   return createHmac("sha256", master).update("sita-totp-secret-encryption-v1").digest();

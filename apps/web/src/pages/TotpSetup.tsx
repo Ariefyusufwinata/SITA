@@ -19,7 +19,7 @@ export function TotpSetupPage() {
     if (!me) return;
     // Sinkronkan cache sesi agar guard router tidak memakai status TOTP yang basi.
     auth.setUser(me);
-    if (me.totpEnabled) nav({ to: "/", replace: true });
+    if (me.authenticatorEnabled === false || me.totpEnabled) nav({ to: "/", replace: true });
   }, [me, nav]);
 
   const handleLogout = async () => {

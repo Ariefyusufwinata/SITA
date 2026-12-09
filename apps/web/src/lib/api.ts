@@ -13,6 +13,7 @@ export interface SessionProfile {
   role: RoleCode;
   roles: RoleCode[];
   totpEnabled?: boolean;
+  authenticatorEnabled?: boolean;
   nim?: string | null;
   nip?: string | null;
 }
@@ -135,6 +136,10 @@ export const auth = {
 
   get totpEnabled(): boolean {
     return Boolean(memoryUser?.totpEnabled);
+  },
+
+  get authenticatorEnabled(): boolean {
+    return memoryUser?.authenticatorEnabled ?? true;
   },
 
   setUser(u: SessionProfile | null) {

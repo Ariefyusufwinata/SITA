@@ -19,6 +19,7 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
   const serverRoles = ((me?.roles ?? auth.roles) || []) as Role[];
   const hasMultipleRoles = serverRoles.length > 1;
   const totpEnabled = Boolean(me?.totpEnabled ?? auth.totpEnabled);
+  const authenticatorEnabled = me?.authenticatorEnabled ?? auth.authenticatorEnabled;
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -32,9 +33,22 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
     }
   }, [open]);
 
-  const handleSelectRole = (targetRole: Role) => {
+  const handleSelectRole = async (targetRole: Role) => {
     if (targetRole === activeRole) return;
     setOpen(false);
+
+    // Saat Authenticator dimatikan, ganti peran langsung tanpa OTP.
+    if (!authenticatorEnabled) {
+      try {
+        await auth.switchRole(targetRole, "");
+        qc.invalidateQueries({ queryKey: ["me"] });
+        window.location.href = "/";
+      } catch (err: any) {
+        window.alert(err?.message ?? "Gagal mengganti peran");
+      }
+      return;
+    }
+
     setPendingRole(targetRole);
   };
 
@@ -51,7 +65,9 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
         } ${fullWidth ? "w-full" : ""} ${open ? "ring-2 ring-primary/20 border-primary" : ""}`}
         title={
           hasMultipleRoles
-            ? "Klik untuk ganti peran aktif (dilindungi kode Authenticator)"
+            ? authenticatorEnabled
+              ? "Klik untuk ganti peran aktif (dilindungi kode Authenticator)"
+              : "Klik untuk ganti peran aktif"
             : "Akun ini hanya memiliki 1 peran"
         }
       >
@@ -99,7 +115,7 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
                   {isCurrent ? (
                     <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-semibold">Aktif</span>
                   ) : (
-                    <span className="text-[11px] text-primary font-semibold hover:underline">OTP ➜</span>
+                    <span className="text-[11px] text-primary font-semibold hover:underline">{authenticatorEnabled ? "OTP ➜" : "Pilih"}</span>
                   )}
                 </button>
               );

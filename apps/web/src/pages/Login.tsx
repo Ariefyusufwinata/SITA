@@ -3,6 +3,10 @@ import { useEffect, useState } from "react";
 import { apiFetch, auth, type SessionProfile } from "@/lib/api";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@/components/ui";
 
+function postLoginPath(user: SessionProfile): string {
+  return user.authenticatorEnabled === false || user.totpEnabled ? "/" : "/2fa";
+}
+
 export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -13,7 +17,7 @@ export function LoginPage() {
     (async () => {
       const session = await auth.ensureSession(true);
       if (session) {
-        location.replace(session.totpEnabled ? "/" : "/2fa");
+        location.replace(postLoginPath(session));
         return;
       }
       if (!cancelled) setCheckingSession(false);
@@ -68,7 +72,7 @@ export function LoginPage() {
     },
     onSuccess: (r) => {
       auth.setUser(r.user);
-      location.href = r.user.totpEnabled ? "/" : "/2fa";
+      location.href = postLoginPath(r.user);
     },
   });
 
@@ -85,7 +89,7 @@ export function LoginPage() {
     },
     onSuccess: (r) => {
       auth.setUser(r.user);
-      location.href = r.user.totpEnabled ? "/" : "/2fa";
+      location.href = postLoginPath(r.user);
     },
   });
 

@@ -55,6 +55,7 @@ Set `POSTGRES_PASSWORD` (opsional `POSTGRES_DB` / `POSTGRES_USER`) dan **kosongk
 
 Catatan:
 - `JWT_SECRET` wajib minimal 32 karakter.
+- `AUTHENTICATOR_ENABLED=false` untuk mematikan sementara Authenticator/TOTP (gerbang `/2fa` dan syarat OTP saat ganti peran).
 - `AUTO_SEED=true` pada deploy pertama agar seed berjalan saat tabel `users` kosong.
 - Jika `PAYLOAD_ENCRYPTION=true`, isi `PAYLOAD_PRIVATE_KEY` dan `VITE_PAYLOAD_PUBLIC_KEY` sebagai pasangan. Jika belum siap, set `PAYLOAD_ENCRYPTION=false`.
 - Untuk membuat skema/seed manual: `docker compose exec api bunx drizzle-kit push --force` lalu `docker compose exec api bun src/db/seed.ts`.

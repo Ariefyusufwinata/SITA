@@ -24,6 +24,7 @@ const needLogin = async () => {
 /** Semua halaman aplikasi mewajibkan Authenticator (TOTP) sudah aktif. */
 const needTotpEnrollment = async () => {
   const session = await needLogin();
+  if (session.authenticatorEnabled === false) return session;
   if (!session.totpEnabled) throw redirect({ to: "/2fa" });
   return session;
 };
@@ -31,6 +32,7 @@ const needTotpEnrollment = async () => {
 /** Halaman setup 2FA hanya untuk akun yang belum mengaktifkan Authenticator. */
 const needTotpSetup = async () => {
   const session = await needLogin();
+  if (session.authenticatorEnabled === false) throw redirect({ to: "/" });
   if (session.totpEnabled) throw redirect({ to: "/" });
   return session;
 };

@@ -23,6 +23,7 @@ import {
   encryptTotpSecret,
   generateTotpQrDataUrl,
   generateTotpSecret,
+  isAuthenticatorEnabled,
   verifyTotpCode,
 } from "../services/totp";
 import {
@@ -37,6 +38,15 @@ import {
 
 export function isDevAuthEnabled(): boolean {
   return process.env.NODE_ENV !== "production" && process.env.ENABLE_DEV_AUTH === "true";
+}
+
+/** Status efektif Authenticator untuk respons sesi. Saat sakelar mati, TOTP dianggap tidak aktif. */
+function authenticatorFlags(userTotpEnabled: boolean) {
+  const authenticatorEnabled = isAuthenticatorEnabled();
+  return {
+    authenticatorEnabled,
+    totpEnabled: authenticatorEnabled && userTotpEnabled,
+  };
 }
 
 const loginRateLimit = createRateLimiter({
@@ -60,7 +70,10 @@ const totpRateLimit = createRateLimiter({
 export const authRoutes = new Hono<Env>()
   // Konfigurasi publik non-sensitif untuk UI Login
   .get("/config", (c) => {
-    return c.json({ devAuthEnabled: isDevAuthEnabled() });
+    return c.json({
+      devAuthEnabled: isDevAuthEnabled(),
+      authenticatorEnabled: isAuthenticatorEnabled(),
+    });
   })
   // Daftar akun untuk Quick Role Switcher (hanya aktif bila ENABLE_DEV_AUTH=true di non-production)
   .get("/dev-users", async (c) => {
@@ -123,7 +136,7 @@ export const authRoutes = new Hono<Env>()
         email: user.email,
         role,
         roles,
-        totpEnabled: Boolean(user.totpEnabled),
+        ...authenticatorFlags(Boolean(user.totpEnabled)),
       },
     });
   })
@@ -215,7 +228,7 @@ export const authRoutes = new Hono<Env>()
         email: user.email,
         role: activeRole,
         roles,
-        totpEnabled: Boolean(user.totpEnabled),
+        ...authenticatorFlags(Boolean(user.totpEnabled)),
       },
     });
   })
@@ -254,12 +267,18 @@ export const authRoutes = new Hono<Env>()
         email: user.email,
         role: activeRole,
         roles,
-        totpEnabled: Boolean(user.totpEnabled),
+        ...authenticatorFlags(Boolean(user.totpEnabled)),
       },
     });
   })
   // 1. Inisiasi pendaftaran QR Authenticator (TOTP RFC 6238) untuk Role Switcher
   .post("/totp/setup", authenticate, totpRateLimit, async (c) => {
+    if (!isAuthenticatorEnabled()) {
+      return c.json(
+        { error: "Authenticator sedang dinonaktifkan.", code: "AUTHENTICATOR_DISABLED" },
+        403
+      );
+    }
     const ip = clientIp(c);
     const u = c.get("user");
     const body = await c.req.json().catch(() => ({}));
@@ -335,6 +354,12 @@ export const authRoutes = new Hono<Env>()
   })
   // 2. Verifikasi kode 6 digit pertama hasil scan QR untuk mengaktifkan TOTP pada akun
   .post("/totp/verify-setup", authenticate, totpRateLimit, async (c) => {
+    if (!isAuthenticatorEnabled()) {
+      return c.json(
+        { error: "Authenticator sedang dinonaktifkan.", code: "AUTHENTICATOR_DISABLED" },
+        403
+      );
+    }
     const ip = clientIp(c);
     const u = c.get("user");
     const body = await c.req.json().catch(() => ({}));
@@ -444,73 +469,84 @@ export const authRoutes = new Hono<Env>()
     const user = await db.query.users.findFirst({ where: eq(s.users.id, u.sub) });
     if (!user || !user.active) return c.json({ error: "Akun tidak ditemukan" }, 404);
 
-    if (!user.totpEnabled || !user.totpSecretEnc) {
-      return c.json(
-        {
-          error: "Wajib memindai dan mengaktifkan kode QR Authenticator terlebih dahulu sebelum mengganti peran.",
-          code: "TOTP_SETUP_REQUIRED",
-        },
-        403
-      );
+    if (isAuthenticatorEnabled()) {
+      if (!user.totpEnabled || !user.totpSecretEnc) {
+        return c.json(
+          {
+            error: "Wajib memindai dan mengaktifkan kode QR Authenticator terlebih dahulu sebelum mengganti peran.",
+            code: "TOTP_SETUP_REQUIRED",
+          },
+          403
+        );
+      }
+
+      if (!/^\d{6}$/.test(totpCode)) {
+        return c.json(
+          {
+            error: "Kode 6 digit dari Authenticator wajib dimasukkan untuk mengganti peran.",
+            code: "TOTP_REQUIRED",
+          },
+          401
+        );
+      }
+
+      const lockKey = `totp:${u.sub}`;
+      const lockout = checkAccountLockout(lockKey);
+      if (lockout.locked) {
+        c.header("Retry-After", String(lockout.retryAfterSec));
+        await audit(u.sub, "SWITCH_ROLE_TOTP_LOCKED", "user", u.sub, { targetRole: role }, ip, "FAILURE");
+        return c.json(
+          {
+            error: `Verifikasi Authenticator dikunci sementara karena percobaan gagal berulang. Coba lagi dalam ${Math.ceil(lockout.retryAfterSec / 60)} menit.`,
+          },
+          429
+        );
+      }
+
+      const secret = decryptTotpSecret(user.totpSecretEnc);
+      const check = verifyTotpCode(secret, totpCode, user.totpLastStep);
+      if (!check.valid) {
+        const failure = recordLoginFailure(lockKey);
+        await audit(
+          u.sub,
+          "SWITCH_ROLE_TOTP_FAILED",
+          "user",
+          u.sub,
+          { targetRole: role, attempts: failure.attempts, replay: Boolean(check.replay) },
+          ip,
+          "FAILURE"
+        );
+        return c.json(
+          {
+            error: check.replay
+              ? "Kode OTP tersebut baru saja dipakai. Tunggu hingga kode 30 detik berikutnya muncul di Authenticator."
+              : "Kode Authenticator salah atau kedaluwarsa.",
+            code: "TOTP_INVALID",
+          },
+          401
+        );
+      }
+
+      clearLoginFailures(lockKey);
+      await db.update(s.users).set({ totpLastStep: check.step }).where(eq(s.users.id, user.id));
     }
 
-    if (!/^\d{6}$/.test(totpCode)) {
-      return c.json(
-        {
-          error: "Kode 6 digit dari Authenticator wajib dimasukkan untuk mengganti peran.",
-          code: "TOTP_REQUIRED",
-        },
-        401
-      );
-    }
-
-    const lockKey = `totp:${u.sub}`;
-    const lockout = checkAccountLockout(lockKey);
-    if (lockout.locked) {
-      c.header("Retry-After", String(lockout.retryAfterSec));
-      await audit(u.sub, "SWITCH_ROLE_TOTP_LOCKED", "user", u.sub, { targetRole: role }, ip, "FAILURE");
-      return c.json(
-        {
-          error: `Verifikasi Authenticator dikunci sementara karena percobaan gagal berulang. Coba lagi dalam ${Math.ceil(lockout.retryAfterSec / 60)} menit.`,
-        },
-        429
-      );
-    }
-
-    const secret = decryptTotpSecret(user.totpSecretEnc);
-    const check = verifyTotpCode(secret, totpCode, user.totpLastStep);
-    if (!check.valid) {
-      const failure = recordLoginFailure(lockKey);
-      await audit(
-        u.sub,
-        "SWITCH_ROLE_TOTP_FAILED",
-        "user",
-        u.sub,
-        { targetRole: role, attempts: failure.attempts, replay: Boolean(check.replay) },
-        ip,
-        "FAILURE"
-      );
-      return c.json(
-        {
-          error: check.replay
-            ? "Kode OTP tersebut baru saja dipakai. Tunggu hingga kode 30 detik berikutnya muncul di Authenticator."
-            : "Kode Authenticator salah atau kedaluwarsa.",
-          code: "TOTP_INVALID",
-        },
-        401
-      );
-    }
-
-    clearLoginFailures(lockKey);
-    await db.update(s.users).set({ totpLastStep: check.step }).where(eq(s.users.id, user.id));
-
+    const userTotpEnabled = Boolean(user.totpEnabled);
     revokeAccessToken(u.jti, u.exp);
     await issueSessionTokens(c, { id: u.sub, name: u.name, role });
-    await audit(u.sub, "SWITCH_ROLE", "user", u.sub, { from: u.role, to: role, mfa: "TOTP" }, ip, "SUCCESS");
+    await audit(
+      u.sub,
+      "SWITCH_ROLE",
+      "user",
+      u.sub,
+      { from: u.role, to: role, mfa: isAuthenticatorEnabled() ? "TOTP" : "DISABLED" },
+      ip,
+      "SUCCESS"
+    );
 
     return c.json({
       ok: true,
-      user: { id: u.sub, name: u.name, role, roles, totpEnabled: true },
+      user: { id: u.sub, name: u.name, role, roles, ...authenticatorFlags(userTotpEnabled) },
     });
   })
   // Logout dengan pencabutan token aktif di server dan pembersihan cookie HttpOnly
@@ -538,7 +574,7 @@ export const authRoutes = new Hono<Env>()
       email: user.email,
       role: u.role,
       roles: await rolesOf(user.id),
-      totpEnabled: Boolean(user.totpEnabled),
+      ...authenticatorFlags(Boolean(user.totpEnabled)),
       nim: user.student?.nim ?? null,
       nip: user.lecturer?.nip ?? null,
     });

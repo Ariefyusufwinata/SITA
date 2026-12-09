@@ -28,6 +28,7 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
   const activeRole = (me?.role ?? auth.role) as Role | null;
   const serverRoles = ((me?.roles ?? auth.roles) || []) as Role[];
   const totpEnabled = Boolean(me?.totpEnabled ?? auth.totpEnabled);
+  const authenticatorEnabled = me?.authenticatorEnabled ?? auth.authenticatorEnabled;
   const initials = getInitials(me?.name);
 
   useEffect(() => {
@@ -42,9 +43,22 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
     }
   }, [open]);
 
-  const handleSelectRole = (targetRole: Role) => {
+  const handleSelectRole = async (targetRole: Role) => {
     if (targetRole === activeRole) return;
     setOpen(false);
+
+    // Saat Authenticator dimatikan, ganti peran langsung tanpa modal OTP.
+    if (!authenticatorEnabled) {
+      try {
+        await auth.switchRole(targetRole, "");
+        qc.invalidateQueries({ queryKey: ["me"] });
+        window.location.href = "/";
+      } catch (err: any) {
+        window.alert(err?.message ?? "Gagal mengganti peran");
+      }
+      return;
+    }
+
     setPendingRole(targetRole);
     setAuthModalOpen(true);
   };
@@ -96,8 +110,8 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
             </div>
           </div>
 
-          {/* Status & Pengaturan QR Authenticator */}
-          <div className="py-2.5 border-b border-border/70">
+          {authenticatorEnabled && (
+            <div className="py-2.5 border-b border-border/70">
             <button
               type="button"
               onClick={handleOpenAuthenticatorSetup}
@@ -121,13 +135,14 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
                 </span>
               )}
             </button>
-          </div>
+            </div>
+          )}
 
           {/* Daftar Peran Akun (Dilindungi TOTP Authenticator) */}
           <div className="py-3">
             <div className="flex items-center justify-between mb-2 px-1">
               <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                <Shield size={13} className="text-primary" /> Peran Akun (2FA OTP)
+                <Shield size={13} className="text-primary" /> Peran Akun {authenticatorEnabled ? "(2FA OTP)" : ""}
               </span>
             </div>
 
@@ -157,7 +172,7 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
                     {isCurrent ? (
                       <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded font-semibold shrink-0">Aktif</span>
                     ) : (
-                      <span className="text-[11px] text-primary font-semibold hover:underline shrink-0">Pilih (OTP)</span>
+                      <span className="text-[11px] text-primary font-semibold hover:underline shrink-0">{authenticatorEnabled ? "Pilih (OTP)" : "Pilih"}</span>
                     )}
                   </button>
                 );
