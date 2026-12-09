@@ -12,5 +12,6 @@ COPY apps/api apps/api
 WORKDIR /app/apps/api
 ENV PORT=3000
 EXPOSE 3000
-RUN mkdir -p uploads && sed -i 's/\r$//' start.sh && chmod +x start.sh
+RUN mkdir -p uploads && sed -i 's/\r$//' start.sh && chmod +x start.sh && chown -R bun:bun /app
+USER bun
 CMD ["./start.sh"]

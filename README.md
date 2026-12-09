@@ -1,66 +1,45 @@
-# SITA — Sistem Integrasi Tracking Akademik (Security Level 1 / Dev Mode)
+# SITA — Sistem Integrasi Tracking Akademik (Security Level 2 / Hardened)
 
 Monorepo Bun: `apps/api` (Hono + Drizzle), `apps/web` (React + TanStack), `apps/shared` (Zod & enum).
 
-## Menjalankan
+## Menjalankan Secara Lokal
 ```bash
 bun install
 createdb sita_msf                 # PostgreSQL lokal
-# .env (di root proyek) -> DATABASE_URL, JWT_SECRET, PORT (lihat .env.example)
-pnpm db:push && pnpm db:seed      # skema 29 tabel + data awal
+# Salin .env.example -> .env, jalankan `bun run crypto:keygen -- --ensure-env`, serta isi DATABASE_URL & JWT_SECRET (>= 32 karakter)
+bun run db:push && bun run db:seed
 bun run dev                       # Buka http://localhost:3000 (FE & BE)
 ```
 - Web Application: http://localhost:3000
-- Swagger API Docs: http://localhost:3000/api/docs (atau http://localhost:3000/docs)
+- Swagger API Docs (mode dev / `ADMIN_TI` di production): http://localhost:3000/api/docs
 - OpenAPI Specification: http://localhost:3000/api/openapi.json
-- Login: halaman `/login` (Quick Role Switcher) atau `POST /api/auth/dev-login`.
-Akun seed: NIM 2231001 & 2231002 (Mahasiswa), NIP 19800101 (Pembimbing+Koordinator), 19750505 (Penguji), admin.prodi@ & admin.ti@telkomuniversity.ac.id.
+- Login: halaman `/login` menggunakan Username / NIM / NIP & Password. *(Untuk mengaktifkan Quick Role Switcher khusus pengujian lokal, set `ENABLE_DEV_AUTH=true` di `.env` saat mode non-production).*
 
-## Kerentanan Saat Ini (Testing Lab / Security Level 1)
+## Kontrol Keamanan Aktif (Security Level 2)
 
-Aplikasi SITA saat ini sengaja dikonfigurasi dalam status **Security Level 1 (Vulnerable by Design)** untuk keperluan pengujian keamanan, riset pentest, dan simulasi laboratorium. Rincian metodologi evaluasi standar OWASP WSTG dapat dilihat pada [VULNERABILITY_CATALOG.md](VULNERABILITY_CATALOG.md).
+Seluruh temuan pada [docs/AUDIT_SECURITY.md](docs/AUDIT_SECURITY.md) dan katalog lama [docs/VULNERABILITY_CATALOG.md](docs/VULNERABILITY_CATALOG.md) telah dimitigasi:
 
-Berikut adalah ringkasan kerentanan aktif yang dapat diuji:
+| Area Kontrol | Implementasi Mitigasi |
+|---|---|
+| **Sesi & Token (`HttpOnly` + Rotasi)** | Sesi disimpan dalam cookie `HttpOnly; SameSite=Lax` berumur 15 menit (`sita_access`) disertai rotasi *single-use refresh token* (`sita_refresh`), pencabutan JTI saat *logout*, serta tanpa penyimpanan token/role di `localStorage`. |
+| **Tunnel Biner Terenkripsi (`POST /api/_rpc`)** | Saat `PAYLOAD_ENCRYPTION=true`, seluruh request `/api/*` dibungkus ECIES (`ECDH P-256` + `HKDF-SHA256` + `AES-256-GCM` + `AAD` + anti-*replay* `epk`) menjadi satu paket biner ke `POST /api/_rpc`, lalu di-*dispatch* in-process ke route Hono asli. DevTools Network hanya menampilkan biner acak tanpa endpoint, query, status HTTP, maupun JSON asli. Set `PAYLOAD_ENCRYPTION=false` untuk mode debug JSON biasa. |
+| **Otorisasi Peran + Authenticator 2FA (`TOTP`)** | Header `X-User-Role` dihapus sepenuhnya. Akun yang belum memiliki Authenticator diarahkan otomatis ke `/2fa` setelah login dan wajib memindai QR **TOTP RFC 6238** (kompatibel dengan ekstensi Chrome **Authenticator**) sebelum mengakses aplikasi. Pergantian peran (`POST /api/auth/switch-role`) juga mewajibkan verifikasi kode OTP 6 digit anti-*replay* yang disimpan terenkripsi AES-256-GCM di database. |
+| **Otorisasi Objek (Anti-IDOR / BOLA)** | Pola *deny-by-default* ABAC diterapkan pada seluruh endpoint tesis, logbook, seminar, dokumen, evaluasi, dan *dashboard*. |
+| **Proteksi Login & Anti-Brute Force** | *Sliding-window rate limiting* per IP, penguncian sementara akun setelah 5 percobaan gagal, verifikasi `scrypt` waktu-konstan (tanpa *bypass* password `null` atau *plaintext*), serta pencatatan kegagalan ke `audit_events`. |
+| **Proteksi CSRF & CORS Ketat** | Mutasi berbasis cookie mewajibkan header `X-Requested-With: SITA-Client` dan validasi `Origin` terhadap *allowlist* `CORS_ORIGINS`. |
+| **Validasi Berkas & Anti-XSS** | Unggahan dokumen memverifikasi ekstensi sekaligus tanda tangan biner (*magic bytes* PDF, PNG, JPEG, OOXML, TXT bersih), menolak SVG/HTML/skrip aktif, menyertakan `Content-Security-Policy: sandbox` & `nosniff`, serta memvalidasi protokol URL proposal (`http`/`https`). |
+| **Integritas Transaksi & Infrastruktur** | Pemilihan topik menggunakan transaksi PostgreSQL dengan `SELECT ... FOR UPDATE` untuk mencegah *race condition* kuota, pengajuan topik mandiri memerlukan persetujuan dosen, SFTPGo dilindungi dari *path traversal*, `init.ts` tidak lagi memicu `TRUNCATE` saat gagal konek, dan container API berjalan sebagai user non-root (`bun`). |
 
-| No | Kategori Kerentanan | Titik Pengujian (Endpoint / Komponen) | Dampak & Mekanisme Teknis |
-|---|---|---|---|
-| 1 | **IDOR (BOLA) — Profil & Tesis** | `GET /api/thesis/student/:nim`<br>`GET /api/thesis/:id` | Mengakses data pribadi mahasiswa dan rincian tesis orang lain tanpa validasi kepemilikan objek (*Object Ownership*). |
-| 2 | **IDOR (BOLA) — Modul Logbook** | `GET /api/logbooks/:id`<br>`PUT /api/logbooks/:id`<br>`DELETE /api/logbooks/:id` | Membaca, mengubah, atau menghapus catatan logbook milik mahasiswa lain selama statusnya masih `DRAFT`/`PERLU_REVISI`. |
-| 3 | **Privilege Escalation (BFLA)** | Frontend: `localStorage['sita_role']`<br>Backend: Header `X-User-Role` | Manipulasi peran pengguna secara horizontal/vertikal; backend mempercayai override peran langsung dari header klien. |
-| 4 | **Ketiadaan Proteksi Brute Force** | `POST /api/auth/login` | Tidak ada *rate limiting*, delay eksponensial, atau penguncian akun (memungkinkan enumerasi kredensial dan serangan kamus). |
-| 5 | **Insecure Session & Token Storage** | Penyimpanan JWT di `localStorage` | JWT memiliki masa aktif statis 24 jam tanpa mekanisme rotasi *refresh token*, rentan terhadap pencurian token (*token theft/XSS*). |
-| 6 | **Transmisi Payload Terbuka** | Seluruh rute API (`/api/*`) | Transmisi data JSON mentah tanpa enkripsi pada tingkat aplikasi (*Application-Level Encryption*). |
-| 7 | **Validasi Berkas Tingkat Dasar** | `POST /api/logbooks` (Attachment) | Validasi lampiran hanya memeriksa ekstensi string nama berkas tanpa inspeksi tanda tangan biner (*magic bytes*). |
+> **Dokumentasi remediasi & diagram:** lihat [docs/REMEDIATION_REPORT.md](docs/REMEDIATION_REPORT.md) dan [docs/SITA_SECURITY_ARCHITECTURE.drawio](docs/SITA_SECURITY_ARCHITECTURE.drawio).
 
 ## Docker
+Pastikan `.env` memiliki `POSTGRES_PASSWORD` dan `JWT_SECRET` (minimal 32 karakter):
 ```bash
 docker compose up -d --build
 docker compose exec api bunx drizzle-kit push --force   # buat skema (sekali)
-docker compose exec api bun src/db/seed.ts              # data awal
+docker compose exec api bun src/db/seed.ts              # data awal (opsional untuk lab)
 ```
-Buka http://localhost:3000 (nginx menyajikan web & memproxy `/api` ke container `api`).
+Buka http://localhost:3000 (Nginx menyajikan web dengan *Content-Security-Policy* & *security headers* serta memproxy `/api` ke container `api`).
 
-### Docker biasa (tanpa compose)
-```bash
-./docker-run.sh up      # build image, buat network, jalankan db + api + web
-./docker-run.sh init    # sekali: skema + seed
-./docker-run.sh down    # hentikan & hapus container
-```
-
-## Dokploy
-Gunakan `docker-compose.yml` (tipe Compose); domain → service `web` port 3000 (atau 80). Setelah deploy, jalankan sekali di terminal container `api`: `bunx drizzle-kit push --force` lalu `bun src/db/seed.ts`.
-
-## Kredensial Pengguna (Testing Lab)
-Format Username: huruf kecil tanpa titik, angka, atau karakter khusus (`[a-z]`).
-Format Password: `<username>@<NIM/NIP>` (atau `@adminprodi` / `@adminti`).
-
-| Nama Akun | Username | Password | Peran (*Role*) |
-|---|---|---|---|
-| Andi Pratama | `andipratama` | `andipratama@2231001` | Mahasiswa (5x Bimbingan Disetujui, Siap Seminar) |
-| Siti Nurhaliza | `sitinurhaliza` | `sitinurhaliza@2231002` | Mahasiswa (0x Bimbingan Disetujui) |
-| Rizky Pratama | `rizkypratama` | `rizkypratama@2231003` | Mahasiswa (Akun Baru - Belum Memilih Topik) |
-| Dr. Budi Santoso, M.T. | `budisantoso` | `budisantoso@19800101` | Pembimbing, Koordinator, Kepala Prodi, Penguji, & Admin Prodi (5 Peran, Kuota: 4) |
-| Prof. Dewi Anggraini, Ph.D. | `dewianggraini` | `dewianggraini@19750505` | Penguji & Pembimbing (Kuota: 3) |
-| Dr. Hendra Gunawan, M.Kom. | `hendragunawan` | `hendragunawan@19850601` | Dosen Pembimbing (Akun Baru - 0 Bimbingan, Kuota: 3) |
-| Rina Wulandari | `rinawulandari` | `rinawulandari@adminprodi` | Admin Prodi |
-| Teguh Wibowo | `teguhwibowo` | `teguhwibowo@adminti` | Admin TI |
+## Kredensial Akun Seed (Pengujian Lokal)
+Daftar lengkap seluruh 13 akun pengujian (Mahasiswa, Dosen Pembimbing/Penguji/Kaprodi/Koordinator, dan Admin) beserta NIM/NIP, email, kuota, dan kondisi data awalnya tersimpan di **[docs/LOGIN_ACCOUNTS.md](docs/LOGIN_ACCOUNTS.md)**.

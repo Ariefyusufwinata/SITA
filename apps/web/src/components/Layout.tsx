@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, ClipboardCheck, Compass, FileCode2, GraduationCap, LayoutDashboard, LogOut, Menu, Presentation, X } from "lucide-react";
-import { ROLE_LABELS, type ROLE_CODES } from "@sita/shared";
+import type { ROLE_CODES } from "@sita/shared";
 import { auth, client, unwrap } from "@/lib/api";
 import { Button } from "./ui";
 import { NotificationBell } from "./NotificationBell";
@@ -17,32 +17,40 @@ export function useMe() {
 
 export function Layout() {
   const { data: me } = useMe();
+  const qc = useQueryClient();
   const nav = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     if (me) {
-      auth.ensureRoles(me.roles, me.role);
+      auth.setUser(me);
     }
   }, [me]);
 
-  // Privilege Escalation vector: memprioritaskan role dari storage (sita_role)
-  const role = (auth.role as Role | null) ?? me?.role;
+  // Peran otoritatif diambil dari sesi server (/api/auth/me), bukan localStorage
+  const role: Role | null = me?.role ?? auth.role;
   const isSuperAdmin = role === "ADMIN_TI";
+  const canViewTheses =
+    role === "PEMBIMBING" ||
+    role === "KOORDINATOR" ||
+    role === "KEPALA_PRODI" ||
+    role === "ADMIN_PRODI" ||
+    isSuperAdmin;
+
   const items = [
     { to: "/", label: "Dashboard", icon: LayoutDashboard, show: true },
     { to: "/topik", label: role === "MAHASISWA" ? "Proposal & Topik" : "Katalog Topik Riset", icon: Compass, show: true },
-    { to: "/tesis", label: "Data Tesis", icon: GraduationCap, show: isSuperAdmin },
+    { to: "/tesis", label: "Data Tesis", icon: GraduationCap, show: canViewTheses },
     { to: "/logbook", label: "Logbook Bimbingan", icon: BookOpen, show: role === "MAHASISWA" || isSuperAdmin },
     { to: "/validasi", label: "Antrean Bimbingan", icon: ClipboardCheck, show: role === "PEMBIMBING" || role === "KOORDINATOR" || role === "KEPALA_PRODI" || isSuperAdmin },
     { to: "/seminar", label: role === "MAHASISWA" ? "Seminar Proposal" : role === "PENGUJI" ? "Penilaian Seminar" : "Seminar Proposal", icon: Presentation, show: true },
     { to: "/dokumen", label: "Dokumen", icon: FileCode2, show: true },
   ] as const;
 
-  const handleLogout = () => {
-    auth.clear();
+  const handleLogout = async () => {
+    await auth.logout();
+    qc.clear();
     nav({ to: "/login" });
-    location.reload();
   };
 
   return (

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Eye, FileText, FolderOpen, Trash2, Upload, X } from "lucide-react";
-import { auth } from "@/lib/api";
+import { apiFetch, auth } from "@/lib/api";
 import { fmtDateTime } from "@/lib/utils";
 import { useMe } from "@/components/Layout";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select } from "@/components/ui";
@@ -40,23 +40,17 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-type PreviewKind = "pdf" | "image" | "text" | "video" | "audio" | null;
+type PreviewKind = "pdf" | "image" | "text" | null;
 
+// Hanya izinkan preview inline untuk format non-aktif yang telah diverifikasi server (tanpa SVG/HTML/JS)
 function getPreviewKind(mimeType: string, fileName: string): PreviewKind {
   const mime = mimeType.toLowerCase();
   const ext = fileName.toLowerCase().split(".").pop() ?? "";
   if (mime === "application/pdf" || ext === "pdf") return "pdf";
-  if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].includes(ext)) return "image";
-  if (
-    mime.startsWith("text/") ||
-    mime === "application/json" ||
-    mime === "application/xml" ||
-    ["txt", "md", "csv", "json", "log", "xml", "yml", "yaml", "ts", "tsx", "js", "py", "sql"].includes(ext)
-  ) {
+  if (mime === "image/png" || mime === "image/jpeg" || ["png", "jpg", "jpeg"].includes(ext)) return "image";
+  if (mime.startsWith("text/plain") || ext === "txt") {
     return "text";
   }
-  if (mime.startsWith("video/") || ["mp4", "webm"].includes(ext)) return "video";
-  if (mime.startsWith("audio/") || ["mp3", "wav", "m4a"].includes(ext)) return "audio";
   return null;
 }
 
@@ -67,17 +61,11 @@ interface PreviewState {
   textContent?: string;
 }
 
-function authHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (auth.token) headers["Authorization"] = `Bearer ${auth.token}`;
-  if (auth.role) headers["X-User-Role"] = auth.role;
-  return headers;
-}
-
 export function DocumentsPage() {
   const qc = useQueryClient();
   const { data: me } = useMe();
-  const isSuperAdmin = (auth.role ?? me?.role) === "ADMIN_TI";
+  const currentRole = me?.role ?? auth.role;
+  const isSuperAdmin = currentRole === "ADMIN_TI";
 
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("PROPOSAL");
@@ -112,10 +100,10 @@ export function DocumentsPage() {
   }, [preview?.objectUrl]);
 
   const { data: docs = [], isLoading } = useQuery<DocumentItem[]>({
-    queryKey: ["documents", filterCategory, auth.role],
+    queryKey: ["documents", filterCategory, currentRole],
     queryFn: async () => {
       const qs = filterCategory ? `?category=${encodeURIComponent(filterCategory)}` : "";
-      const res = await fetch(`/api/documents${qs}`, { headers: authHeaders() });
+      const res = await apiFetch(`/api/documents${qs}`);
       const body = await res.json().catch(() => []);
       if (!res.ok) throw new Error(body?.error ?? "Gagal memuat daftar dokumen");
       return body;
@@ -130,9 +118,8 @@ export function DocumentsPage() {
       formData.append("category", category);
       if (title.trim()) formData.append("title", title.trim());
 
-      const res = await fetch("/api/documents/upload", {
+      const res = await apiFetch("/api/documents/upload", {
         method: "POST",
-        headers: authHeaders(),
         body: formData,
       });
       const body = await res.json().catch(() => ({}));
@@ -153,9 +140,8 @@ export function DocumentsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (docId: string) => {
-      const res = await fetch(`/api/documents/${docId}`, {
+      const res = await apiFetch(`/api/documents/${docId}`, {
         method: "DELETE",
-        headers: authHeaders(),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body?.error ?? "Gagal menghapus dokumen");
@@ -173,9 +159,7 @@ export function DocumentsPage() {
     setDownloadingId(doc.id);
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/documents/${doc.id}/download`, {
-        headers: authHeaders(),
-      });
+      const res = await apiFetch(`/api/documents/${doc.id}/download`);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body?.error ?? "Gagal mengunduh file");
@@ -205,9 +189,7 @@ export function DocumentsPage() {
     setPreviewingId(doc.id);
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/documents/${doc.id}/download?inline=1`, {
-        headers: authHeaders(),
-      });
+      const res = await apiFetch(`/api/documents/${doc.id}/download?inline=1`);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body?.error ?? "Gagal memuat preview dokumen");
@@ -240,7 +222,7 @@ export function DocumentsPage() {
         <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
           {isSuperAdmin
             ? "Akses penuh seluruh dokumen tersimpan di storage SFTPGo."
-            : "Unggah dan kelola dokumen pendukung, proposal, maupun lampiran bimbingan."}
+            : "Unggah dan kelola dokumen pendukung, proposal, maupun lampiran bimbingan (format terverifikasi: PDF, DOCX, PPTX, XLSX, PNG, JPG, TXT)."}
         </p>
       </div>
 
@@ -286,10 +268,11 @@ export function DocumentsPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs sm:text-sm">File (maks. 25 MB)</Label>
+              <Label className="text-xs sm:text-sm">File (PDF/Office/Gambar, maks. 25 MB)</Label>
               <Input
                 ref={fileInputRef}
                 type="file"
+                accept=".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.txt"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
             </div>
@@ -454,6 +437,7 @@ export function DocumentsPage() {
               {preview.kind === "pdf" && preview.objectUrl && (
                 <iframe
                   src={preview.objectUrl}
+                  sandbox="allow-same-origin"
                   title={preview.doc.title}
                   className="w-full h-[75vh] rounded border border-border bg-white"
                 />
@@ -469,12 +453,6 @@ export function DocumentsPage() {
                 <pre className="w-full max-h-[75vh] overflow-auto rounded border border-border bg-white p-4 text-xs font-mono whitespace-pre-wrap break-words self-start">
                   {preview.textContent ?? ""}
                 </pre>
-              )}
-              {preview.kind === "video" && preview.objectUrl && (
-                <video src={preview.objectUrl} controls className="max-w-full max-h-[75vh] rounded" />
-              )}
-              {preview.kind === "audio" && preview.objectUrl && (
-                <audio src={preview.objectUrl} controls className="w-full max-w-md" />
               )}
             </div>
           </div>

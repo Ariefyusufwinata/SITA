@@ -1,3 +1,12 @@
+import path from "node:path";
+
+export class InvalidRemotePathError extends Error {
+  constructor(msg = "Path tidak valid: traversal direktori tidak diizinkan") {
+    super(msg);
+    this.name = "InvalidRemotePathError";
+  }
+}
+
 const getConfig = () => {
   const url = (process.env.SFTPGO_URL ?? "").replace(/\/+$/, "");
   const user = process.env.SFTPGO_USER ?? "";
@@ -55,31 +64,52 @@ async function sftpgoFetch(pathAndQuery: string, init: RequestInit = {}, retryAu
   return res;
 }
 
-function normalizeRemotePath(remotePathOrUrl: string): string {
+export function normalizeRemotePath(remotePathOrUrl: string): string {
   let raw = remotePathOrUrl.trim();
+  if (raw.includes("\0")) {
+    throw new InvalidRemotePathError("Path tidak boleh mengandung karakter null");
+  }
+
   if (/^https?:\/\//i.test(raw)) {
     try {
       const parsed = new URL(raw);
       const qPath = parsed.searchParams.get("path");
       raw = qPath ?? parsed.pathname;
     } catch {
-      // fallback ke string asli jika URL tidak valid
+      throw new InvalidRemotePathError("Format URL storage tidak valid");
     }
   }
-  const cleaned = raw.replace(/\\/g, "/").replace(/\/+/g, "/");
-  return cleaned.startsWith("/") ? cleaned : `/${cleaned}`;
+
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    throw new InvalidRemotePathError("Encoding path tidak valid");
+  }
+
+  const slashUnified = decoded.replace(/\\/g, "/");
+  const segments = slashUnified.split("/").filter(Boolean);
+  if (segments.some((seg) => seg === ".." || seg === ".")) {
+    throw new InvalidRemotePathError();
+  }
+
+  const normalized = path.posix.normalize("/" + segments.join("/"));
+  if (!normalized.startsWith("/") || normalized.includes("..")) {
+    throw new InvalidRemotePathError();
+  }
+  return normalized;
 }
 
 export function buildSftpGoFileUrl(remotePath: string): string {
   const { url } = getConfig();
-  const path = normalizeRemotePath(remotePath);
-  return `${url}/api/v2/user/files?path=${encodeURI(path)}`;
+  const cleanPath = normalizeRemotePath(remotePath);
+  return `${url}/api/v2/user/files?path=${encodeURIComponent(cleanPath)}`;
 }
 
 export async function uploadToSftpGo(remotePath: string, data: Uint8Array): Promise<void> {
-  const path = normalizeRemotePath(remotePath);
+  const cleanPath = normalizeRemotePath(remotePath);
   const res = await sftpgoFetch(
-    `/api/v2/user/files/upload?path=${encodeURIComponent(path)}&mkdir_parents=true`,
+    `/api/v2/user/files/upload?path=${encodeURIComponent(cleanPath)}&mkdir_parents=true`,
     {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
@@ -97,8 +127,8 @@ export async function downloadFromSftpGo(remotePath: string): Promise<{
   body: ArrayBuffer;
   contentType: string;
 }> {
-  const path = normalizeRemotePath(remotePath);
-  const res = await sftpgoFetch(`/api/v2/user/files?path=${encodeURIComponent(path)}&inline=true`, {
+  const cleanPath = normalizeRemotePath(remotePath);
+  const res = await sftpgoFetch(`/api/v2/user/files?path=${encodeURIComponent(cleanPath)}&inline=true`, {
     method: "GET",
   });
 
@@ -114,12 +144,11 @@ export async function downloadFromSftpGo(remotePath: string): Promise<{
 }
 
 export async function deleteFromSftpGo(remotePath: string): Promise<void> {
-  const path = normalizeRemotePath(remotePath);
-  const res = await sftpgoFetch(`/api/v2/user/files?path=${encodeURIComponent(path)}`, {
+  const cleanPath = normalizeRemotePath(remotePath);
+  const res = await sftpgoFetch(`/api/v2/user/files?path=${encodeURIComponent(cleanPath)}`, {
     method: "DELETE",
   });
 
-  // Abaikan jika file sudah tidak ada di storage
   if (!res.ok && res.status !== 404) {
     const text = await res.text().catch(() => "");
     throw new Error(`Gagal menghapus file di SFTPGo (${res.status}): ${text}`);
@@ -135,8 +164,8 @@ export interface SftpGoDirEntry {
 }
 
 export async function listSftpGoDir(dirPath = "/"): Promise<SftpGoDirEntry[]> {
-  const path = normalizeRemotePath(dirPath);
-  const res = await sftpgoFetch(`/api/v2/user/dirs?path=${encodeURIComponent(path)}`, {
+  const cleanPath = normalizeRemotePath(dirPath);
+  const res = await sftpgoFetch(`/api/v2/user/dirs?path=${encodeURIComponent(cleanPath)}`, {
     method: "GET",
   });
 

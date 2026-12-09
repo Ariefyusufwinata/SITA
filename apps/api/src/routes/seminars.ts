@@ -4,7 +4,17 @@ import { and, desc, eq } from "drizzle-orm";
 import { seminarAssignSchema, seminarEvaluationSchema, seminarSubmissionSchema } from "@sita/shared";
 import { db, schema as s } from "../db";
 import { authenticate, requireRole } from "../middleware/auth";
-import { activeThesisOfStudent, audit, lecturerOf, notify, studentOf, type Env } from "../lib";
+import {
+  activeThesisOfStudent,
+  audit,
+  clientIp,
+  isStaffRole,
+  lecturerOf,
+  notify,
+  rolesOf,
+  studentOf,
+  type Env,
+} from "../lib";
 
 const seminarWith = {
   assigner: true,
@@ -205,8 +215,9 @@ export const seminarRoutes = new Hono<Env>()
     return c.json(sem ? shapeSeminar(sem, null, false) : null);
   })
 
-  // 4. Mahasiswa Mendaftarkan Seminar (Status awal MENUNGGU_PENUGASAN sampai penguji & tanggal ditetapkan)
+  // 4. Mahasiswa Mendaftarkan Seminar
   .post("/", requireRole("MAHASISWA"), zValidator("json", seminarSubmissionSchema), async (c) => {
+    const ip = clientIp(c);
     const u = c.get("user");
     const st = await studentOf(u.sub);
     if (!st) return c.json({ error: "Data mahasiswa tidak ditemukan" }, 400);
@@ -249,16 +260,17 @@ export const seminarRoutes = new Hono<Env>()
 
     await db.update(s.thesisProjects).set({ stage: "SEMINAR" }).where(eq(s.thesisProjects.id, th.id));
 
-    await audit(u.sub, "SEMINAR_SUBMIT", "seminar", row.id, { thesisId: th.id });
+    await audit(u.sub, "SEMINAR_SUBMIT", "seminar", row.id, { thesisId: th.id }, ip);
     return c.json(row, 201);
   })
 
-  // 5. Penugasan 2 Dosen Penguji & Penetapan Tanggal Seminar (Kepala Prodi, Koordinator, Admin Prodi, Admin TI)
+  // 5. Penugasan 2 Dosen Penguji & Penetapan Tanggal Seminar
   .post(
     "/:id/assign",
     requireRole("KEPALA_PRODI", "KOORDINATOR", "ADMIN_PRODI"),
     zValidator("json", seminarAssignSchema),
     async (c) => {
+      const ip = clientIp(c);
       const u = c.get("user");
       const seminarId = c.req.param("id");
       const body = c.req.valid("json");
@@ -280,6 +292,11 @@ export const seminarRoutes = new Hono<Env>()
       ]);
       if (!ex1 || !ex2) {
         return c.json({ error: "Dosen penguji tidak ditemukan" }, 404);
+      }
+
+      const [ex1Roles, ex2Roles] = await Promise.all([rolesOf(ex1.userId), rolesOf(ex2.userId)]);
+      if (!ex1Roles.includes("PENGUJI") || !ex2Roles.includes("PENGUJI")) {
+        return c.json({ error: "Dosen yang ditugaskan wajib memiliki peran Penguji" }, 400);
       }
 
       await db.transaction(async (tx) => {
@@ -342,39 +359,66 @@ export const seminarRoutes = new Hono<Env>()
         }
       }
 
-      await audit(u.sub, "SEMINAR_ASSIGN", "seminar", sem.id, {
-        scheduledAt: scheduledDate.toISOString(),
-        location: body.location.trim() || null,
-        examiner1Id: ex1.id,
-        examiner2Id: ex2.id,
-      });
+      await audit(
+        u.sub,
+        "SEMINAR_ASSIGN",
+        "seminar",
+        sem.id,
+        {
+          scheduledAt: scheduledDate.toISOString(),
+          location: body.location.trim() || null,
+          examiner1Id: ex1.id,
+          examiner2Id: ex2.id,
+        },
+        ip
+      );
 
       const updated = await loadSeminar(sem.id);
       return c.json(shapeSeminar(updated!, null, u.role === "ADMIN_TI"));
     }
   )
 
-  // 6. Daftar Semua Pengajuan Seminar
+  // 6. Daftar Pengajuan Seminar (dibatasi ketat berdasarkan peran / deny-by-default)
   .get("/", async (c) => {
     const u = c.get("user");
     const isSuperAdmin = u.role === "ADMIN_TI";
     const lc = await lecturerOf(u.sub);
-    const all = await db.query.seminars.findMany({
-      orderBy: desc(s.seminars.createdAt),
-      with: seminarWith,
-    });
 
-    const filtered =
-      u.role === "PEMBIMBING" || u.role === "PENGUJI"
-        ? all.filter((sem) => {
-            if (!lc) return false;
-            const isSup = sem.thesis.supervisors.some((sp) => sp.active && sp.lecturerId === lc.id);
-            const isEx = sem.examiners.some((ex) => ex.lecturerId === lc.id);
-            return isSup || isEx;
-          })
-        : all;
+    if (u.role === "MAHASISWA") {
+      const st = await studentOf(u.sub);
+      const th = st && (await activeThesisOfStudent(st.id));
+      if (!th) return c.json([]);
+      const mine = await db.query.seminars.findMany({
+        where: eq(s.seminars.thesisId, th.id),
+        orderBy: desc(s.seminars.createdAt),
+        with: seminarWith,
+      });
+      return c.json(mine.map((sem) => shapeSeminar(sem, null, false)));
+    }
 
-    return c.json(filtered.map((sem) => shapeSeminar(sem, lc?.id ?? null, isSuperAdmin)));
+    if (u.role === "PEMBIMBING" || u.role === "PENGUJI") {
+      if (!lc) return c.json([]);
+      const all = await db.query.seminars.findMany({
+        orderBy: desc(s.seminars.createdAt),
+        with: seminarWith,
+      });
+      const filtered = all.filter((sem) => {
+        const isSup = sem.thesis.supervisors.some((sp) => sp.active && sp.lecturerId === lc.id);
+        const isEx = sem.examiners.some((ex) => ex.lecturerId === lc.id);
+        return isSup || isEx;
+      });
+      return c.json(filtered.map((sem) => shapeSeminar(sem, lc.id, false)));
+    }
+
+    if (isStaffRole(u.role)) {
+      const all = await db.query.seminars.findMany({
+        orderBy: desc(s.seminars.createdAt),
+        with: seminarWith,
+      });
+      return c.json(all.map((sem) => shapeSeminar(sem, lc?.id ?? null, isSuperAdmin)));
+    }
+
+    return c.json([]);
   })
 
   // 7. Penilaian Seminar oleh Dosen Penguji & Dosen Pembimbing
@@ -383,6 +427,7 @@ export const seminarRoutes = new Hono<Env>()
     requireRole("PENGUJI", "PEMBIMBING", "KOORDINATOR", "KEPALA_PRODI"),
     zValidator("json", seminarEvaluationSchema),
     async (c) => {
+      const ip = clientIp(c);
       const u = c.get("user");
       const body = c.req.valid("json");
       const isSuperAdmin = u.role === "ADMIN_TI";
@@ -473,13 +518,20 @@ export const seminarRoutes = new Hono<Env>()
         );
       }
 
-      await audit(u.sub, "SEMINAR_EVALUATE", "seminar_evaluation", newEval.id, {
-        seminarId: sem.id,
-        examinerRole: evaluatorEntry.role,
-        decision: body.decision,
-        totalEvals,
-        requiredEvals: requiredEvaluators.length,
-      });
+      await audit(
+        u.sub,
+        "SEMINAR_EVALUATE",
+        "seminar_evaluation",
+        newEval.id,
+        {
+          seminarId: sem.id,
+          examinerRole: evaluatorEntry.role,
+          decision: body.decision,
+          totalEvals,
+          requiredEvals: requiredEvaluators.length,
+        },
+        ip
+      );
 
       return c.json({
         evaluation: newEval,
@@ -491,11 +543,25 @@ export const seminarRoutes = new Hono<Env>()
     }
   )
 
-  // 8. Detail Satu Seminar
+  // 8. Detail Satu Seminar (dengan validasi kepemilikan / penugasan)
   .get("/:id", async (c) => {
     const u = c.get("user");
     const lc = await lecturerOf(u.sub);
     const sem = await loadSeminar(c.req.param("id"));
     if (!sem) return c.json({ error: "Data seminar tidak ditemukan" }, 404);
+
+    let allowed = isStaffRole(u.role);
+    if (!allowed && u.role === "MAHASISWA") {
+      allowed = sem.thesis.student.userId === u.sub;
+    } else if (!allowed && (u.role === "PEMBIMBING" || u.role === "PENGUJI") && lc) {
+      const isSup = sem.thesis.supervisors.some((sp) => sp.active && sp.lecturerId === lc.id);
+      const isEx = sem.examiners.some((ex) => ex.lecturerId === lc.id);
+      allowed = isSup || isEx;
+    }
+
+    if (!allowed) {
+      return c.json({ error: "Anda tidak memiliki izin melihat detail seminar ini" }, 403);
+    }
+
     return c.json(shapeSeminar(sem, lc?.id ?? null, u.role === "ADMIN_TI"));
   });

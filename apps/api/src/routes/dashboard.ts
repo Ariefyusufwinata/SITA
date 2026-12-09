@@ -1,16 +1,24 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db, schema as s } from "../db";
 import { authenticate } from "../middleware/auth";
-import { activeThesisOfStudent, lecturerOf, semesterTarget, studentOf, type Env } from "../lib";
+import {
+  activeThesisOfStudent,
+  isStaffRole,
+  lecturerOf,
+  semesterTarget,
+  studentOf,
+  type Env,
+} from "../lib";
 
 export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async (c) => {
   const u = c.get("user");
-  let where;
-  let scopeLabel = "Seluruh program studi";
+  // Deny-by-default: hanya buka cakupan kueri secara eksplisit sesuai peran
+  let where: SQL | undefined = sql`false`;
+  let scopeLabel = "Ringkasan peran";
   let thesisData: any = null;
   let lecturerData: any = null;
-  let stageDistribution: Record<string, number> = {
+  const stageDistribution: Record<string, number> = {
     PROPOSAL: 0,
     PEMANTAUAN: 0,
     SEMINAR: 0,
@@ -62,8 +70,9 @@ export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async 
         };
       }
     }
-  } else if (u.role === "PEMBIMBING" || u.role === "KOORDINATOR" || u.role === "KEPALA_PRODI" || u.role === "PENGUJI") {
+  } else if (u.role === "PEMBIMBING") {
     const lc = await lecturerOf(u.sub);
+    scopeLabel = "Mahasiswa bimbingan saya";
     if (lc) {
       const assignments = await db.query.supervisorAssignments.findMany({
         where: and(eq(s.supervisorAssignments.lecturerId, lc.id), eq(s.supervisorAssignments.active, true)),
@@ -84,13 +93,46 @@ export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async 
         activeSupervisees: assignments.length,
       };
 
-      if (u.role === "PEMBIMBING") {
-        where = eq(s.logbooks.lecturerId, lc.id);
-        scopeLabel = "Mahasiswa bimbingan saya";
-      }
+      const tIds = assignments.map((a) => a.thesisId);
+      where = tIds.length > 0 ? inArray(s.logbooks.thesisId, tIds) : sql`false`;
     }
-  } else if (u.role === "ADMIN_TI") {
-    const allTheses = await db.query.thesisProjects.findMany();
+  } else if (u.role === "PENGUJI") {
+    const lc = await lecturerOf(u.sub);
+    scopeLabel = "Penugasan pengujian seminar";
+    where = sql`false`;
+    if (lc) {
+      const assignments = await db.query.supervisorAssignments.findMany({
+        where: and(eq(s.supervisorAssignments.lecturerId, lc.id), eq(s.supervisorAssignments.active, true)),
+      });
+      lecturerData = {
+        name: u.name,
+        nip: lc.nip,
+        expertise: lc.expertise,
+        quota: lc.quota ?? 5,
+        activeSupervisees: assignments.length,
+      };
+    }
+  } else if (isStaffRole(u.role)) {
+    where = undefined;
+    scopeLabel = "Seluruh program studi";
+
+    const lc = await lecturerOf(u.sub);
+    if (lc) {
+      const assignments = await db.query.supervisorAssignments.findMany({
+        where: and(eq(s.supervisorAssignments.lecturerId, lc.id), eq(s.supervisorAssignments.active, true)),
+      });
+      lecturerData = {
+        name: u.name,
+        nip: lc.nip,
+        expertise: lc.expertise,
+        quota: lc.quota ?? 5,
+        activeSupervisees: assignments.length,
+      };
+    }
+
+    const allTheses = await db.query.thesisProjects.findMany({
+      where: eq(s.thesisProjects.status, "AKTIF"),
+    });
     allTheses.forEach((th) => {
       if (th.stage && stageDistribution[th.stage] !== undefined) {
         stageDistribution[th.stage]++;

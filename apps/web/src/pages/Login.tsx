@@ -1,39 +1,20 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { auth } from "@/lib/api";
+import { apiFetch, auth, type SessionProfile } from "@/lib/api";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@/components/ui";
 
 export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [checkingSession, setCheckingSession] = useState(() => Boolean(auth.token));
+  const [checkingSession, setCheckingSession] = useState(true);
 
   useEffect(() => {
-    const token = auth.token;
-    if (!token) return;
-
     let cancelled = false;
     (async () => {
-      try {
-        const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-        if (auth.role) headers["X-User-Role"] = auth.role;
-        const res = await fetch("/api/auth/me", { headers });
-        if (!res.ok) {
-          if (res.status === 401 || res.status === 403 || res.status === 404) {
-            auth.clear();
-          }
-          if (!cancelled) setCheckingSession(false);
-          return;
-        }
-        const me = (await res.json()) as { role?: string; roles?: string[] };
-        const hasValidRoles = auth.ensureRoles(me.roles, me.role);
-        if (hasValidRoles && auth.roles.length > 0 && auth.activeRole) {
-          location.replace("/");
-          return;
-        }
-        auth.clear();
-      } catch {
-        // Jika API gagal dihubungi, tetap tampilkan halaman login
+      const session = await auth.ensureSession(true);
+      if (session) {
+        location.replace(session.totpEnabled ? "/" : "/2fa");
+        return;
       }
       if (!cancelled) setCheckingSession(false);
     })();
@@ -43,17 +24,29 @@ export function LoginPage() {
     };
   }, []);
 
+  const authConfig = useQuery({
+    queryKey: ["auth-config"],
+    queryFn: async () => {
+      const res = await apiFetch("/api/auth/config");
+      if (!res.ok) return { devAuthEnabled: false };
+      return res.json() as Promise<{ devAuthEnabled: boolean }>;
+    },
+  });
+
+  const devAuthEnabled = Boolean(authConfig.data?.devAuthEnabled);
+
   const users = useQuery({
     queryKey: ["dev-users"],
+    enabled: devAuthEnabled,
     queryFn: async () => {
-      const res = await fetch("/api/auth/dev-users");
+      const res = await apiFetch("/api/auth/dev-users");
+      if (!res.ok) return [];
       return res.json() as Promise<
         {
           id: string;
           name: string;
           username: string;
           email: string;
-          defaultPassword?: string;
           nim: string | null;
           nip: string | null;
           roles: { code: any; label: string }[];
@@ -64,35 +57,35 @@ export function LoginPage() {
 
   const devLogin = useMutation({
     mutationFn: async (v: { userId: string; role: any }) => {
-      const res = await fetch("/api/auth/dev-login", {
+      const res = await apiFetch("/api/auth/dev-login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(v),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal login");
-      return data;
+      return data as { ok: boolean; user: SessionProfile };
     },
     onSuccess: (r) => {
-      auth.set(r.token, r.user.roles ?? [r.user.role], r.user.role);
-      location.href = "/";
+      auth.setUser(r.user);
+      location.href = r.user.totpEnabled ? "/" : "/2fa";
     },
   });
 
   const credentialLogin = useMutation({
     mutationFn: async (v: { username: string; password: string }) => {
-      const res = await fetch("/api/auth/login", {
+      const res = await apiFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(v),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal login");
-      return data;
+      return data as { ok: boolean; user: SessionProfile };
     },
     onSuccess: (r) => {
-      auth.set(r.token, r.user.roles ?? [r.user.role], r.user.role);
-      location.href = "/";
+      auth.setUser(r.user);
+      location.href = r.user.totpEnabled ? "/" : "/2fa";
     },
   });
 
@@ -127,10 +120,11 @@ export function LoginPage() {
               }}
             >
               <div>
-                <Label className="text-xs sm:text-sm">Username</Label>
+                <Label className="text-xs sm:text-sm">Username / NIM / NIP</Label>
                 <Input
+                  autoComplete="username"
                   value={username}
-                  onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z]/g, ""))}
+                  onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9@._-]/g, ""))}
                   required
                 />
               </div>
@@ -139,6 +133,7 @@ export function LoginPage() {
                 <Label className="text-xs sm:text-sm">Password</Label>
                 <Input
                   type="password"
+                  autoComplete="current-password"
                   className="mt-1"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -161,45 +156,42 @@ export function LoginPage() {
         </Card>
       </div>
 
-      <div className="flex flex-col gap-6 pt-12 pb-8">
-        {/* Quick Role Switcher */}
-        <Card className="shadow-xs">
-          <CardHeader className="p-4 sm:p-5 pb-2">
-            <CardTitle className="text-base sm:text-lg">Quick Role Switcher</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 p-4 sm:p-5 pt-2">
-            {users.isLoading && <p className="text-xs sm:text-sm text-muted-foreground">Memuat akun…</p>}
-            {users.error && <p className="text-xs sm:text-sm text-destructive">Gagal memuat akun. Pastikan API berjalan.</p>}
-            {users.data?.map((u) => (
-              <div key={u.id} className="rounded-lg border border-border p-3 bg-muted/20">
-                <div className="text-sm font-semibold text-foreground">{u.name}</div>
-                <div className="text-xs text-muted-foreground mt-0.5">
-                  Username: <span className="font-mono text-primary font-semibold">{u.username}</span>
-                </div>
-                {u.defaultPassword && (
-                  <div className="text-xs text-muted-foreground">
-                    Password: <span className="font-mono text-foreground">{u.defaultPassword}</span>
+      {/* Quick Role Switcher hanya ditampilkan saat ENABLE_DEV_AUTH=true di environment development */}
+      {devAuthEnabled && (
+        <div className="flex flex-col gap-6 pt-6 pb-8">
+          <Card className="shadow-xs border-amber-200">
+            <CardHeader className="p-4 sm:p-5 pb-2">
+              <CardTitle className="text-base sm:text-lg">Quick Role Switcher (Dev Mode)</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 p-4 sm:p-5 pt-2">
+              {users.isLoading && <p className="text-xs sm:text-sm text-muted-foreground">Memuat akun…</p>}
+              {users.error && <p className="text-xs sm:text-sm text-destructive">Gagal memuat akun.</p>}
+              {users.data?.map((u) => (
+                <div key={u.id} className="rounded-lg border border-border p-3 bg-muted/20">
+                  <div className="text-sm font-semibold text-foreground">{u.name}</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">
+                    Username: <span className="font-mono text-primary font-semibold">{u.username}</span>
                   </div>
-                )}
-                <div className="flex flex-wrap gap-1.5 sm:gap-2 mt-2">
-                  {u.roles.map((r) => (
-                    <Button
-                      key={r.code}
-                      size="sm"
-                      variant="outline"
-                      className="text-xs h-7.5 px-2.5"
-                      disabled={devLogin.isPending || credentialLogin.isPending}
-                      onClick={() => devLogin.mutate({ userId: u.id, role: r.code })}
-                    >
-                      {r.label}
-                    </Button>
-                  ))}
+                  <div className="flex flex-wrap gap-1.5 sm:gap-2 mt-2">
+                    {u.roles.map((r) => (
+                      <Button
+                        key={r.code}
+                        size="sm"
+                        variant="outline"
+                        className="text-xs h-7.5 px-2.5"
+                        disabled={devLogin.isPending || credentialLogin.isPending}
+                        onClick={() => devLogin.mutate({ userId: u.id, role: r.code })}
+                      >
+                        {r.label}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

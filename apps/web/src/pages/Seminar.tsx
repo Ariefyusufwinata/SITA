@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
 import { Calendar, CheckCircle2, Clock, ExternalLink, FileText, Info, MapPin, ShieldCheck, UserCheck, Users } from "lucide-react";
 import { auth, client, unwrap } from "@/lib/api";
-import { fmtDateTime } from "@/lib/utils";
+import { fmtDateTime, safeExternalUrl } from "@/lib/utils";
+import { useMe } from "@/components/Layout";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Textarea } from "@/components/ui";
 
 const SCORES = [1, 2, 3, 4, 5];
@@ -121,8 +122,10 @@ function ScheduleAndTeamCard({ sem }: { sem: any }) {
 
 export function SeminarPage() {
   const qc = useQueryClient();
-  const isStudent = auth.role === "MAHASISWA";
-  const canAssignExaminers = Boolean(auth.role && ASSIGNER_ROLES.has(auth.role));
+  const { data: me } = useMe();
+  const currentRole = me?.role ?? auth.role;
+  const isStudent = currentRole === "MAHASISWA";
+  const canAssignExaminers = Boolean(currentRole && ASSIGNER_ROLES.has(currentRole));
   const [selectedSeminarId, setSelectedSeminarId] = useState<string | null>(null);
 
   const [scheduledAtInput, setScheduledAtInput] = useState("");
@@ -145,15 +148,15 @@ export function SeminarPage() {
 
   // Data untuk dosen & admin
   const allSeminars = useQuery({
-    queryKey: ["all-seminars", auth.role],
+    queryKey: ["all-seminars", currentRole],
     queryFn: () => unwrap(client.api.seminars.$get()),
-    enabled: !isStudent,
+    enabled: Boolean(currentRole) && !isStudent,
   });
 
   const lecturersQuery = useQuery({
-    queryKey: ["seminar-lecturers", auth.role],
+    queryKey: ["seminar-lecturers", currentRole],
     queryFn: () => unwrap(client.api.seminars.lecturers.$get()),
-    enabled: !isStudent && canAssignExaminers,
+    enabled: Boolean(currentRole) && !isStudent && canAssignExaminers,
   });
 
   const selectedSeminar = allSeminars.data?.find((s: any) => s.id === selectedSeminarId) ?? null;
@@ -339,14 +342,23 @@ export function SeminarPage() {
                 <div className="rounded-lg border border-border p-3.5 bg-muted/10 space-y-2">
                   <div>
                     <span className="text-xs text-muted-foreground block">Tautan Dokumen Proposal Thesis:</span>
-                    <a
-                      href={mySeminar.data.proposalDocumentUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs sm:text-sm font-semibold text-primary hover:underline flex items-center gap-1.5 mt-0.5 break-all"
-                    >
-                      <ExternalLink size={14} className="shrink-0" /> {mySeminar.data.proposalDocumentUrl}
-                    </a>
+                    {(() => {
+                      const safeUrl = safeExternalUrl(mySeminar.data.proposalDocumentUrl);
+                      return safeUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs sm:text-sm font-semibold text-primary hover:underline flex items-center gap-1.5 mt-0.5 break-all"
+                        >
+                          <ExternalLink size={14} className="shrink-0" /> {safeUrl}
+                        </a>
+                      ) : (
+                        <span className="text-xs text-destructive font-medium mt-0.5 block">
+                          Tautan ditolak (skema URL tidak aman)
+                        </span>
+                      );
+                    })()}
                   </div>
                   {mySeminar.data.presentationNotes && (
                     <div className="pt-2 border-t border-border/70">
@@ -568,14 +580,23 @@ export function SeminarPage() {
 
                     <div className="rounded-lg border border-border p-3 bg-muted/20">
                       <span className="text-xs text-muted-foreground block font-medium">Tautan Dokumen Proposal:</span>
-                      <a
-                        href={selectedSeminar.proposalDocumentUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs sm:text-sm font-bold text-primary hover:underline flex items-center gap-1.5 mt-1 break-all"
-                      >
-                        <ExternalLink size={15} className="shrink-0" /> {selectedSeminar.proposalDocumentUrl}
-                      </a>
+                      {(() => {
+                        const safeUrl = safeExternalUrl(selectedSeminar.proposalDocumentUrl);
+                        return safeUrl ? (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs sm:text-sm font-bold text-primary hover:underline flex items-center gap-1.5 mt-1 break-all"
+                          >
+                            <ExternalLink size={15} className="shrink-0" /> {safeUrl}
+                          </a>
+                        ) : (
+                          <span className="text-xs text-destructive font-medium mt-1 block">
+                            Tautan ditolak (skema URL tidak aman)
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {selectedSeminar.evaluations?.length > 0 && (

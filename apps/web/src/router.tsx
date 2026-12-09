@@ -3,6 +3,7 @@ import type { ROLE_CODES } from "@sita/shared";
 import { auth } from "./lib/api";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/Login";
+import { TotpSetupPage } from "./pages/TotpSetup";
 import { DashboardPage } from "./pages/Dashboard";
 import { ThesisPage } from "./pages/Thesis";
 import { TopicsPage } from "./pages/Topics";
@@ -13,22 +14,44 @@ import { SeminarPage } from "./pages/Seminar";
 import { DocumentsPage } from "./pages/Documents";
 
 type Role = (typeof ROLE_CODES)[number];
-export const roleOf = (): Role | null => {
-  // Privilege Escalation vector: memprioritaskan role dari storage (sita_role)
-  const storedRole = auth.role as Role | null;
-  if (storedRole) return storedRole;
-  try { return JSON.parse(atob(auth.token!.split(".")[1])).role; } catch { return null; }
+
+const needLogin = async () => {
+  const session = await auth.ensureSession();
+  if (!session) throw redirect({ to: "/login" });
+  return session;
 };
-const needLogin = () => { if (!auth.token) throw redirect({ to: "/login" }); };
-const needRole = (...roles: Role[]) => () => {
-  needLogin();
-  const r = roleOf();
-  if (!r || (r !== "ADMIN_TI" && !roles.includes(r))) throw redirect({ to: "/" });
+
+/** Semua halaman aplikasi mewajibkan Authenticator (TOTP) sudah aktif. */
+const needTotpEnrollment = async () => {
+  const session = await needLogin();
+  if (!session.totpEnabled) throw redirect({ to: "/2fa" });
+  return session;
+};
+
+/** Halaman setup 2FA hanya untuk akun yang belum mengaktifkan Authenticator. */
+const needTotpSetup = async () => {
+  const session = await needLogin();
+  if (session.totpEnabled) throw redirect({ to: "/" });
+  return session;
+};
+
+const needRole = (...roles: Role[]) => async () => {
+  const session = await needTotpEnrollment();
+  const r = session.role;
+  if (!r || (r !== "ADMIN_TI" && !roles.includes(r))) {
+    throw redirect({ to: "/" });
+  }
 };
 
 const root = createRootRoute({ component: Outlet });
 const login = createRoute({ getParentRoute: () => root, path: "/login", component: LoginPage });
-const shell = createRoute({ getParentRoute: () => root, id: "shell", beforeLoad: needLogin, component: Layout });
+const totpSetup = createRoute({
+  getParentRoute: () => root,
+  path: "/2fa",
+  beforeLoad: needTotpSetup,
+  component: TotpSetupPage,
+});
+const shell = createRoute({ getParentRoute: () => root, id: "shell", beforeLoad: needTotpEnrollment, component: Layout });
 const index = createRoute({ getParentRoute: () => shell, path: "/", component: DashboardPage });
 const topics = createRoute({ getParentRoute: () => shell, path: "/topik", component: TopicsPage });
 const thesis = createRoute({ getParentRoute: () => shell, path: "/tesis", component: ThesisPage });
@@ -39,7 +62,11 @@ const queue = createRoute({ getParentRoute: () => shell, path: "/validasi", befo
 const seminar = createRoute({ getParentRoute: () => shell, path: "/seminar", component: SeminarPage });
 const documents = createRoute({ getParentRoute: () => shell, path: "/dokumen", component: DocumentsPage });
 
-const routeTree = root.addChildren([login, shell.addChildren([index, topics, thesis, logbooks, logbookNew, logbookEdit, queue, seminar, documents])]);
+const routeTree = root.addChildren([
+  login,
+  totpSetup,
+  shell.addChildren([index, topics, thesis, logbooks, logbookNew, logbookEdit, queue, seminar, documents]),
+]);
 export const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 export { logbookEdit };

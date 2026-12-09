@@ -1,0 +1,262 @@
+<mxfile host="app.diagrams.net" modified="2026-12-09T00:00:00.000Z" agent="SITA Docs" version="24.7.17">
+  <diagram id="sita-security-architecture" name="1. Arsitektur Keamanan">
+    <mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="SITA — Arsitektur Keamanan (Security Level 2)" style="text;html=1;fontSize=22;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="300" y="20" width="760" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="browser" value="Browser SPA (React)&lt;br&gt;&lt;br&gt;• apiFetch&lt;br&gt;• payloadCrypto (ECIES)&lt;br&gt;• Halaman /2fa (TOTP)&lt;br&gt;• HttpOnly cookies" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;align=left;spacingLeft=12;verticalAlign=top;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="40" y="120" width="250" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="edge" value="Nginx / Vite Proxy&lt;br&gt;&lt;br&gt;• TLS / HTTPS&lt;br&gt;• CSP &amp; security headers&lt;br&gt;• Reverse proxy /api" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;align=left;spacingLeft=12;verticalAlign=top;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="370" y="120" width="230" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="api" value="API Hono (Node/Bun)&lt;br&gt;&lt;br&gt;• secureHeaders + CORS allowlist&lt;br&gt;• payloadEncryptionMiddleware&lt;br&gt;• rpcGatewayHandler POST /api/_rpc&lt;br&gt;• authenticate + requireRole&lt;br&gt;• Routes: auth, thesis, logbooks, ...&lt;br&gt;• audit_events" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;align=left;spacingLeft=12;verticalAlign=top;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="680" y="90" width="320" height="250" as="geometry" />
+        </mxCell>
+        <mxCell id="db" value="PostgreSQL&lt;br&gt;&lt;br&gt;users, roles,&lt;br&gt;audit_events,&lt;br&gt;TOTP secret (AES-GCM)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1090" y="100" width="210" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="sftp" value="SFTPGo&lt;br&gt;&lt;br&gt;Dokumen akademik&lt;br&gt;magic bytes + path normalize" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1090" y="280" width="210" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" value="HTTPS + HttpOnly cookie&lt;br&gt;POST /api/_rpc (biner)" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;fontSize=11;" edge="1" parent="1" source="browser" target="edge">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="proxy /api" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;fontSize=11;" edge="1" parent="1" source="edge" target="api">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="Drizzle ORM" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;fontSize=11;" edge="1" parent="1" source="api" target="db">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" value="upload / download" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;fontSize=11;" edge="1" parent="1" source="api" target="sftp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="Hijau: kontrol utama diterapkan&lt;br&gt;Kuning: konfigurasi deploy / proxy&lt;br&gt;Biru: komponen klien" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=6;" vertex="1" parent="1">
+          <mxGeometry x="40" y="370" width="280" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="togglenote" value="PAYLOAD_ENCRYPTION=true → hanya POST /api/_rpc yang terlihat di DevTools&lt;br&gt;PAYLOAD_ENCRYPTION=false → JSON biasa ke endpoint asli (mode debug)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;align=left;spacingLeft=10;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="370" y="370" width="520" height="80" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="sita-payload-encryption" name="2. Payload Encryption">
+    <mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Payload Encryption — Opaque Binary RPC Tunnel (POST /api/_rpc)" style="text;html=1;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="250" y="20" width="900" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="b1" value="1. apiFetch (mode ON)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="100" width="290" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="b2" value="2. Susun inner JSON&lt;br&gt;{ v, ts, m, p, h, b }" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="200" width="290" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="b3" value="3. ECDH P-256 ephemeral&lt;br&gt;HKDF-SHA256 + AES-256-GCM" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="310" width="290" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="b4" value="4. Paket biner:&lt;br&gt;[epk 65][IV 12][ciphertext + tag]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="420" width="290" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="mid" value="POST /api/_rpc&lt;br&gt;application/octet-stream" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="400" y="240" width="250" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="a1" value="5. Validasi CSRF, content-type, ukuran paket" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="100" width="330" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="a2" value="6. Dekripsi dengan PAYLOAD_PRIVATE_KEY&lt;br&gt;validasi timestamp ±5 menit + anti-replay epk" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="200" width="330" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="a3" value="7. Dispatch in-process ke route Hono asli" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="320" width="330" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="a4" value="8. Enkripsi respons { v, s, h, b }&lt;br&gt;[IV 12][ciphertext + tag]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="420" width="330" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="resp" value="9. Respons luar: HTTP 200 + Set-Cookie + header terpilih (content-type, content-disposition, retry-after, cache-control)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="400" y="530" width="650" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="client" value="10. Browser dekripsi → Response(status asli, headers, body)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="530" width="290" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="cfg" value="Konfigurasi: PAYLOAD_ENCRYPTION (true/false)  |  PAYLOAD_PRIVATE_KEY (server, rahasia)  |  VITE_PAYLOAD_PUBLIC_KEY (klien, publik, di-pin saat build)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="40" y="650" width="1010" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="offnote" value="Mode OFF: apiFetch mengirim JSON biasa ke endpoint asli; POST /api/_rpc mengembalikan 404. Gunakan hanya untuk debug." style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="40" y="720" width="1010" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="p1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="b1" target="b2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="b2" target="b3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="b3" target="b4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="b4" target="mid">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="mid" target="a1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="a1" target="a2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="a2" target="a3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="a3" target="a4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="a4" target="resp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="resp" target="client">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="sita-authenticator-flow" name="3. Authenticator 2FA">
+    <mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="950" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Authenticator 2FA (TOTP RFC 6238) — Enrollment &amp; Role Switch" style="text;html=1;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="200" y="20" width="800" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="login" value="Login&lt;br&gt;username / password" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="380" y="90" width="220" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="decision" value="totpEnabled ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="400" y="200" width="180" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="app" value="Aplikasi / Dashboard&lt;br&gt;akses penuh" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="215" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="step2fa" value="Redirect /2fa (WAJIB)&lt;br&gt;modal tidak bisa ditutup&lt;br&gt;tersedia tombol Keluar" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="70" y="215" width="240" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="setup" value="POST /api/auth/totp/setup&lt;br&gt;buat pending secret + QR" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="70" y="330" width="240" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="qr" value="Tampilkan QR + secret Base32" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="70" y="425" width="240" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="scan" value="Scan QR di ekstensi Authenticator" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="70" y="520" width="240" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="verify" value="POST /api/auth/totp/verify-setup&lt;br&gt;kode 6 digit" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="70" y="615" width="240" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="enabled" value="totpEnabled = true&lt;br&gt;secret aktif disimpan (AES-GCM)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="70" y="710" width="240" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="role" value="Pilih peran / Role Switcher" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="330" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="switch" value="POST /api/auth/switch-role&lt;br&gt;role + totpCode" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="425" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="otp" value="Verifikasi OTP 6 digit&lt;br&gt;anti-replay + lockout" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="520" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="session" value="JWT baru + audit SUCCESS&lt;br&gt;sesi peran aktif" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="615" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="notes" value="Proteksi: secret 160-bit Base32; disimpan terenkripsi AES-256-GCM (TOTP_ENCRYPTION_KEY / turunan JWT_SECRET); RFC 6238 HMAC-SHA1 6 digit / 30 detik; toleransi ±1 window; anti-replay totp_last_step; rate limit 15/10 menit; lockout 5 kegagalan / 15 menit." style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="330" y="760" width="640" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="a1" value="Ya" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;fontSize=11;" edge="1" parent="1" source="decision" target="app">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a2" value="Tidak" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;fontSize=11;" edge="1" parent="1" source="decision" target="step2fa">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a0" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="login" target="decision">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="step2fa" target="setup">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="setup" target="qr">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="qr" target="scan">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="scan" target="verify">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="verify" target="enabled">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a8" value="lanjut ke aplikasi" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;fontSize=11;" edge="1" parent="1" source="enabled" target="app">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="app" target="role">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="role" target="switch">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="switch" target="otp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a12" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#333333;" edge="1" parent="1" source="otp" target="session">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a13" value="kembali ke aplikasi" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;dashed=1;strokeColor=#666666;fontSize=11;" edge="1" parent="1" source="session" target="app">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="sita-remediation-map" name="4. Peta Remediasi">
+    <mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1320" pageHeight="820" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Peta Remediasi Keamanan SITA — Sebelum vs Sesudah" style="text;html=1;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="260" y="20" width="800" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="before" value="SEBELUM (Security Level 1)&lt;br&gt;&lt;br&gt;• Peran dari X-User-Role / localStorage&lt;br&gt;• JWT 24 jam di localStorage&lt;br&gt;• JSON terbuka di jaringan&lt;br&gt;• Tanpa rate limit / lockout&lt;br&gt;• IDOR &amp; BOLA pada data&lt;br&gt;• Upload tanpa magic bytes&lt;br&gt;• Seed TRUNCATE saat error" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;align=left;spacingLeft=12;verticalAlign=top;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="40" y="100" width="400" height="260" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow" value="Remediasi" style="shape=flexArrow;endArrow=block;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="470" y="210" width="130" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="after" value="SESUDAH (Security Level 2)&lt;br&gt;&lt;br&gt;• Peran otoritatif JWT + database&lt;br&gt;• Cookie HttpOnly + rotasi refresh&lt;br&gt;• Tunnel biner /api/_rpc&lt;br&gt;• Rate limit + lockout + audit&lt;br&gt;• ABAC / deny-by-default&lt;br&gt;• Allowlist + magic bytes&lt;br&gt;• Fail-safe tanpa TRUNCATE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;align=left;spacingLeft=12;verticalAlign=top;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="630" y="100" width="400" height="260" as="geometry" />
+        </mxCell>
+        <mxCell id="c1" value="Identitas &amp; Sesi&lt;br&gt;&lt;br&gt;• Access 15 menit&lt;br&gt;• Refresh 8 jam single-use&lt;br&gt;• Revokasi JTI&lt;br&gt;• CSRF + Origin check" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="410" width="290" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" value="Otorisasi Objek&lt;br&gt;&lt;br&gt;• canAccessThesis / canViewThesis&lt;br&gt;• Deny-by-default list&lt;br&gt;• requireRole di route staf&lt;br&gt;• Validasi relasi pembimbing" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="350" y="410" width="290" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="c3" value="Transport &amp; Payload&lt;br&gt;&lt;br&gt;• TLS + security headers&lt;br&gt;• CORS allowlist&lt;br&gt;• Opaque Binary RPC&lt;br&gt;• Anti-replay + timestamp" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="660" y="410" width="290" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="c4" value="Authenticator 2FA&lt;br&gt;&lt;br&gt;• Enrollment wajib /2fa&lt;br&gt;• TOTP RFC 6238&lt;br&gt;• Secret AES-256-GCM at rest&lt;br&gt;• OTP wajib saat ganti peran" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="970" y="410" width="290" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="c5" value="Berkas &amp; Data&lt;br&gt;&lt;br&gt;• Allowlist ekstensi&lt;br&gt;• Magic bytes PDF/PNG/JPEG/OOXML&lt;br&gt;• Otorisasi unduhan&lt;br&gt;• attachment + nosniff + CSP sandbox&lt;br&gt;• URL http/https + path normalize" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="590" width="470" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="c6" value="Infrastruktur&lt;br&gt;&lt;br&gt;• Container non-root (USER bun)&lt;br&gt;• AUTO_SEED aman, tanpa TRUNCATE&lt;br&gt;• Swagger guard&lt;br&gt;• Password DB wajib&lt;br&gt;• HSTS direkomendasikan di proxy" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="530" y="590" width="410" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="status" value="STATUS&lt;br&gt;&lt;br&gt;✅ Temuan A1–A6 dan B1–B8 dimitigasi&lt;br&gt;✅ Typecheck &amp; build lulus&lt;br&gt;✅ crypto:verify lulus" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;align=left;spacingLeft=10;verticalAlign=top;spacingTop=8;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="960" y="590" width="300" height="160" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

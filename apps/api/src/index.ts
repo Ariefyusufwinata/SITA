@@ -7,10 +7,16 @@ import { pool } from "./db";
 const port = Number(process.env.PORT ?? 3001);
 serve({ fetch: app.fetch, port });
 
-// Cek koneksi database saat startup agar penyebab error 500 langsung terlihat
+// Cek koneksi database & pastikan kolom keamanan terbaru tersedia saat startup
 pool
-  .query("select 1")
-  .then(() => console.log("✅ [Database] Terhubung ke PostgreSQL"))
+  .query(`
+    ALTER TABLE IF EXISTS users
+      ADD COLUMN IF NOT EXISTS totp_secret_enc text,
+      ADD COLUMN IF NOT EXISTS totp_pending_secret_enc text,
+      ADD COLUMN IF NOT EXISTS totp_enabled boolean NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS totp_last_step integer;
+  `)
+  .then(() => console.log("✅ [Database] Terhubung ke PostgreSQL & skema keamanan terverifikasi"))
   .catch((e: any) => {
     const target = (process.env.DATABASE_URL ?? "(DATABASE_URL kosong)").replace(/:[^:@/]+@/, ":***@");
     console.error(

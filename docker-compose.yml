@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-sita_msf}
       POSTGRES_USER: ${POSTGRES_USER:-sita}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sita}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib diisi di .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -20,9 +20,16 @@ services:
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-sita}:${POSTGRES_PASSWORD:-sita}@db:5432/${POSTGRES_DB:-sita_msf}}
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      NODE_ENV: ${NODE_ENV:-production}
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-sita}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-sita_msf}}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET minimal 32 karakter wajib diisi di .env}
       PORT: "3000"
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      ENABLE_DEV_AUTH: ${ENABLE_DEV_AUTH:-false}
+      ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
+      AUTO_SEED: ${AUTO_SEED:-false}
+      PAYLOAD_ENCRYPTION: ${PAYLOAD_ENCRYPTION:-true}
+      PAYLOAD_PRIVATE_KEY: ${PAYLOAD_PRIVATE_KEY:-}
       SFTPGO_URL: ${SFTPGO_URL:-}
       SFTPGO_USER: ${SFTPGO_USER:-}
       SFTPGO_PASSWORD: ${SFTPGO_PASSWORD:-}
@@ -38,6 +45,9 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      args:
+        PAYLOAD_ENCRYPTION: ${PAYLOAD_ENCRYPTION:-true}
+        VITE_PAYLOAD_PUBLIC_KEY: ${VITE_PAYLOAD_PUBLIC_KEY:-}
     restart: unless-stopped
     depends_on:
       - api

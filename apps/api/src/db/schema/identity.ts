@@ -10,6 +10,10 @@ export const users = pgTable("users", {
   email: varchar("email", { length: 255 }).notNull().unique(),
   password: text("password"),
   active: boolean("active").notNull().default(true),
+  totpSecretEnc: text("totp_secret_enc"),
+  totpPendingSecretEnc: text("totp_pending_secret_enc"),
+  totpEnabled: boolean("totp_enabled").notNull().default(false),
+  totpLastStep: integer("totp_last_step"),
   createdAt: createdAt(),
 }, (t) => [index("users_username_idx").on(t.username)]);
 

@@ -7,6 +7,8 @@
     "dev:web": "bun run --filter @sita/web dev",
     "db:push": "bun run --filter @sita/api db:push",
     "db:seed": "bun run --filter @sita/api db:seed",
+    "crypto:keygen": "bun apps/api/src/scripts/keygen.ts",
+    "crypto:verify": "bun apps/web/src/scripts/verify-tunnel.ts",
     "typecheck": "bun run --filter '*' typecheck"
   },
   "workspaces": [

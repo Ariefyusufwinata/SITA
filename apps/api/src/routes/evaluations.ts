@@ -4,7 +4,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { evaluationSchema } from "@sita/shared";
 import { db, schema as s } from "../db";
 import { authenticate, requireRole } from "../middleware/auth";
-import { audit, lecturerOf, notify, type Env } from "../lib";
+import { audit, clientIp, lecturerOf, notify, type Env } from "../lib";
 
 export const evaluationRoutes = new Hono<Env>()
   .use(authenticate, requireRole("PEMBIMBING", "KOORDINATOR", "KEPALA_PRODI"))
@@ -17,7 +17,6 @@ export const evaluationRoutes = new Hono<Env>()
 
     let thesisIds: string[] | null = null;
     if (!isSuperAdmin && lc) {
-      // Cari semua penugasan pembimbing aktif untuk dosen ini
       const assignments = await db.query.supervisorAssignments.findMany({
         where: and(eq(s.supervisorAssignments.lecturerId, lc.id), eq(s.supervisorAssignments.active, true)),
       });
@@ -47,7 +46,6 @@ export const evaluationRoutes = new Hono<Env>()
       },
     });
 
-    // Filter: Tampilkan logbook yang belum divalidasi oleh dosen ini pada versi saat ini (ADMIN_TI melihat semua)
     const pendingForMe = isSuperAdmin
       ? rows
       : rows.filter((l) => {
@@ -60,9 +58,11 @@ export const evaluationRoutes = new Hono<Env>()
     return c.json(
       pendingForMe.map((l) => {
         const curVer = l.versions.find((v) => v.versionNo === l.currentVersion);
-        const activeSupervisors = l.thesis.supervisors.filter((s) => s.active);
+        const activeSupervisors = l.thesis.supervisors.filter((sup) => sup.active);
         const evals = curVer?.evaluations ?? [];
-        const approvedCount = evals.filter((e) => e.decision === "DISETUJUI").length;
+        const approvedCount = activeSupervisors.filter((sup) =>
+          evals.some((e) => e.lecturerId === sup.lecturerId && e.decision === "DISETUJUI")
+        ).length;
 
         return {
           id: l.id,
@@ -77,17 +77,18 @@ export const evaluationRoutes = new Hono<Env>()
           thesisTitle: l.thesis.title,
           totalSupervisors: activeSupervisors.length,
           approvedCount,
-          supervisors: activeSupervisors.map((s) => ({
-            lecturerId: s.lecturerId,
-            name: s.lecturer.user.name,
-            type: s.supervisorType,
-            approved: evals.some((e) => e.lecturerId === s.lecturerId && e.decision === "DISETUJUI"),
+          supervisors: activeSupervisors.map((sup) => ({
+            lecturerId: sup.lecturerId,
+            name: sup.lecturer.user.name,
+            type: sup.supervisorType,
+            approved: evals.some((e) => e.lecturerId === sup.lecturerId && e.decision === "DISETUJUI"),
           })),
         };
       })
     );
   })
   .post("/", zValidator("json", evaluationSchema), async (c) => {
+    const ip = clientIp(c);
     const u = c.get("user");
     const b = c.req.valid("json");
     const isSuperAdmin = u.role === "ADMIN_TI";
@@ -106,7 +107,7 @@ export const evaluationRoutes = new Hono<Env>()
     if (!lb) return c.json({ error: "Logbook tidak ditemukan" }, 404);
     if (lb.status !== "MENUNGGU_VALIDASI") return c.json({ error: "Logbook tidak sedang menunggu validasi" }, 409);
 
-    const activeSupervisors = lb.thesis.supervisors.filter((s) => s.active);
+    const activeSupervisors = lb.thesis.supervisors.filter((sup) => sup.active);
     let lc = await lecturerOf(u.sub);
     if (!lc && isSuperAdmin) {
       const ver = await db.query.logbookVersions.findFirst({
@@ -119,9 +120,9 @@ export const evaluationRoutes = new Hono<Env>()
     }
     if (!lc) return c.json({ error: "Profil dosen tidak ditemukan" }, 400);
 
-    const isSupervisor = activeSupervisors.some((s) => s.lecturerId === lc!.id);
-    if (!isSupervisor && u.role !== "KOORDINATOR" && u.role !== "KEPALA_PRODI" && !isSuperAdmin) {
-      return c.json({ error: "Anda bukan dosen pembimbing untuk mahasiswa ini" }, 403);
+    const isSupervisor = activeSupervisors.some((sup) => sup.lecturerId === lc!.id);
+    if (!isSupervisor && !isSuperAdmin) {
+      return c.json({ error: "Anda bukan dosen pembimbing aktif untuk mahasiswa ini" }, 403);
     }
 
     const ver = await db.query.logbookVersions.findFirst({
@@ -136,15 +137,18 @@ export const evaluationRoutes = new Hono<Env>()
       return c.json({ error: "Anda sudah melakukan validasi untuk versi logbook ini" }, 409);
     }
 
-    const [ev] = await db.insert(s.supervisorEvaluations).values({
-      logbookVersionId: ver.id,
-      lecturerId: lc.id,
-      researchProgressScore: b.researchProgressScore,
-      scheduleComplianceScore: b.scheduleComplianceScore,
-      onTimeCompletionScore: b.onTimeCompletionScore,
-      comments: b.comments,
-      decision: b.decision,
-    }).returning();
+    const [ev] = await db
+      .insert(s.supervisorEvaluations)
+      .values({
+        logbookVersionId: ver.id,
+        lecturerId: lc.id,
+        researchProgressScore: b.researchProgressScore,
+        scheduleComplianceScore: b.scheduleComplianceScore,
+        onTimeCompletionScore: b.onTimeCompletionScore,
+        comments: b.comments,
+        decision: b.decision,
+      })
+      .returning();
 
     let finalDecision: "DISETUJUI" | "PERLU_REVISI" | "MENUNGGU_VALIDASI" = "MENUNGGU_VALIDASI";
 
@@ -163,7 +167,8 @@ export const evaluationRoutes = new Hono<Env>()
         where: eq(s.supervisorEvaluations.logbookVersionId, ver.id),
       });
       const approvedLecturerIds = new Set(allEvals.filter((e) => e.decision === "DISETUJUI").map((e) => e.lecturerId));
-      const allApproved = activeSupervisors.length > 0 && activeSupervisors.every((s) => approvedLecturerIds.has(s.lecturerId));
+      const approvedSupervisorCount = activeSupervisors.filter((sup) => approvedLecturerIds.has(sup.lecturerId)).length;
+      const allApproved = activeSupervisors.length > 0 && approvedSupervisorCount >= activeSupervisors.length;
 
       if (allApproved) {
         finalDecision = "DISETUJUI";
@@ -177,7 +182,7 @@ export const evaluationRoutes = new Hono<Env>()
         );
       } else {
         finalDecision = "MENUNGGU_VALIDASI";
-        const remainingCount = activeSupervisors.length - approvedLecturerIds.size;
+        const remainingCount = Math.max(0, activeSupervisors.length - approvedSupervisorCount);
         await notify(
           lb.thesis.student.userId,
           "LOGBOOK_PARTIAL_APPROVAL",
@@ -188,6 +193,13 @@ export const evaluationRoutes = new Hono<Env>()
       }
     }
 
-    await audit(u.sub, "LOGBOOK_EVALUATE", "logbook", lb.id, { decision: b.decision, finalStatus: finalDecision, evaluationId: ev.id });
+    await audit(
+      u.sub,
+      "LOGBOOK_EVALUATE",
+      "logbook",
+      lb.id,
+      { decision: b.decision, finalStatus: finalDecision, evaluationId: ev.id },
+      ip
+    );
     return c.json({ id: ev.id, decision: b.decision, finalStatus: finalDecision });
   });

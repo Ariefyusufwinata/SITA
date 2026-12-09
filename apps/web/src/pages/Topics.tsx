@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Compass, Plus, Trash2, Edit2, UserCheck, Search, BookOpen } from "lucide-react";
-import { client, unwrap } from "@/lib/api";
+import { Check, Clock, Compass, Plus, Trash2, Edit2, UserCheck, Search, BookOpen, XCircle } from "lucide-react";
+import { apiFetch, client, unwrap } from "@/lib/api";
+import { fmtDateTime } from "@/lib/utils";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Textarea } from "@/components/ui";
 import { useMe } from "@/components/Layout";
 
@@ -24,6 +25,28 @@ type Topic = {
   program: string;
 };
 
+interface SupervisorOption {
+  id: string;
+  name: string;
+  nip: string;
+  expertise: string | null;
+  activeSupervisees: number;
+  quota: number;
+  isAvailable: boolean;
+}
+
+interface PendingProposal {
+  thesisId: string;
+  title: string;
+  studentName: string;
+  nim: string;
+  lecturerId: string;
+  lecturerName: string;
+  lecturerNip: string;
+  term: string;
+  proposedAt: string;
+}
+
 export function TopicsPage() {
   const { data: me } = useMe();
   const qc = useQueryClient();
@@ -35,7 +58,7 @@ export function TopicsPage() {
   const [editingTopic, setEditingTopic] = useState<Topic | null>(null);
   const [activeTab, setActiveTab] = useState<"catalog" | "propose">("catalog");
 
-  // Form State Topik Admin
+  // Form State Topik Admin / Dosen
   const [formTitle, setFormTitle] = useState("");
   const [formDesc, setFormDesc] = useState("");
   const [formFocus, setFormFocus] = useState("");
@@ -49,7 +72,13 @@ export function TopicsPage() {
   const [propLecturerId, setPropLecturerId] = useState("");
 
   const isStudent = me?.role === "MAHASISWA";
-  const canManage = me?.role === "ADMIN_PRODI" || me?.role === "KOORDINATOR" || me?.role === "PEMBIMBING" || me?.role === "KEPALA_PRODI" || me?.role === "ADMIN_TI";
+  const isPureSupervisor = me?.role === "PEMBIMBING";
+  const canDelete =
+    me?.role === "ADMIN_PRODI" ||
+    me?.role === "KOORDINATOR" ||
+    me?.role === "KEPALA_PRODI" ||
+    me?.role === "ADMIN_TI";
+  const canManage = canDelete || isPureSupervisor;
 
   // Data Topik
   const { data: topics = [], isLoading } = useQuery({
@@ -58,41 +87,24 @@ export function TopicsPage() {
   });
 
   // Data Dosen Pembimbing beserta Batas Kuota Bimbingan Dinamis dari Database
-  const { data: supervisorsWithQuota = [] } = useQuery({
+  const { data: supervisorsWithQuota = [] } = useQuery<SupervisorOption[]>({
     queryKey: ["supervisors-quota"],
     queryFn: async () => {
-      const res = await fetch("/api/topics/supervisors", {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("sita_token")}`,
-          ...(localStorage.getItem("sita_role_active") ? { "X-User-Role": localStorage.getItem("sita_role_active")! } : {}),
-        },
-      });
+      const res = await apiFetch("/api/topics/supervisors");
+      if (!res.ok) return [];
       return res.json();
     },
   });
 
-  // Data Dosen Pembimbing untuk Admin saat menambah topik
-  const { data: supervisors = [] } = useQuery({
-    queryKey: ["supervisors-list"],
-    enabled: canManage,
+  // Daftar pengajuan topik mandiri yang menunggu persetujuan
+  const { data: pendingProposals = [] } = useQuery<PendingProposal[]>({
+    queryKey: ["topic-proposals", me?.role],
+    enabled: Boolean(me),
     queryFn: async () => {
-      const res = await fetch("/api/auth/dev-users");
-      const users = await res.json();
-      return users
-        .filter((u: any) => u.roles.some((r: any) => r.code === "PEMBIMBING" || r.code === "KOORDINATOR" || r.code === "KEPALA_PRODI"))
-        .map((u: any) => ({
-          userId: u.id,
-          name: u.name,
-          nip: u.nip,
-        }));
+      const res = await apiFetch("/api/topics/proposals");
+      if (!res.ok) return [];
+      return res.json();
     },
-  });
-
-  // Data Dosen Database UUID
-  const { data: thesisSupervisors = [] } = useQuery({
-    queryKey: ["thesis-supervisors"],
-    enabled: canManage,
-    queryFn: () => unwrap(client.api.logbooks.supervisors.$get()).catch(() => []),
   });
 
   // Profil tesis mahasiswa saat ini untuk menandai topik yang sedang diambil
@@ -102,19 +114,18 @@ export function TopicsPage() {
     queryFn: () => unwrap(client.api.thesis.me.$get()).catch(() => null),
   });
 
+  const myPendingProposal = isStudent ? pendingProposals[0] ?? null : null;
   const hasActiveTopic = isStudent && !!myThesis?.title;
+  const hasPendingProposal = isStudent && Boolean(myPendingProposal);
+  const myLecturerOption = supervisorsWithQuota.find((lc) => me?.nip && lc.nip === me.nip);
 
   // Mutasi: Pilih Topik (Mahasiswa)
   const selectMutation = useMutation({
     mutationFn: async (topicId: string) => {
-      const res = await fetch(`/api/topics/${topicId}/select`, {
+      const res = await apiFetch(`/api/topics/${topicId}/select`, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("sita_token")}`,
-          ...(localStorage.getItem("sita_role") ? { "X-User-Role": localStorage.getItem("sita_role")! } : {}),
-        },
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal memilih topik");
       return data;
     },
@@ -131,23 +142,42 @@ export function TopicsPage() {
   // Mutasi: Ajukan Topik Mandiri Mahasiswa ke Pembimbing
   const proposeMutation = useMutation({
     mutationFn: async (payload: { title: string; description: string; focusArea: string; lecturerId: string }) => {
-      const res = await fetch("/api/topics/propose", {
+      const res = await apiFetch("/api/topics/propose", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${localStorage.getItem("sita_token")}`,
-          ...(localStorage.getItem("sita_role_active") ? { "X-User-Role": localStorage.getItem("sita_role_active")! } : {}),
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal mengajukan topik mandiri");
       return data;
     },
     onSuccess: (data) => {
       alert(`Berhasil! ${data.message}`);
+      setPropTitle("");
+      setPropDesc("");
       qc.invalidateQueries();
-      nav({ to: "/" });
+      setActiveTab("catalog");
+    },
+    onError: (err: Error) => {
+      alert(`Gagal: ${err.message}`);
+    },
+  });
+
+  // Mutasi: Setujui / Tolak Pengajuan Topik Mandiri (Dosen / Koordinator / Kaprodi / Admin)
+  const decideProposalMutation = useMutation({
+    mutationFn: async (v: { thesisId: string; decision: "DISETUJUI" | "DITOLAK" }) => {
+      const res = await apiFetch(`/api/topics/proposals/${v.thesisId}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision: v.decision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Gagal memproses pengajuan topik");
+      return data;
+    },
+    onSuccess: (data) => {
+      alert(data.message ?? "Pengajuan berhasil diproses");
+      qc.invalidateQueries();
     },
     onError: (err: Error) => {
       alert(`Gagal: ${err.message}`);
@@ -161,16 +191,12 @@ export function TopicsPage() {
       const url = isEdit ? `/api/topics/${editingTopic.id}` : "/api/topics";
       const method = isEdit ? "PUT" : "POST";
 
-      const res = await fetch(url, {
+      const res = await apiFetch(url, {
         method,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${localStorage.getItem("sita_token")}`,
-          ...(localStorage.getItem("sita_role") ? { "X-User-Role": localStorage.getItem("sita_role")! } : {}),
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(topicData),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal menyimpan topik");
       return data;
     },
@@ -186,18 +212,18 @@ export function TopicsPage() {
   // Mutasi: Hapus Topik
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await fetch(`/api/topics/${id}`, {
+      const res = await apiFetch(`/api/topics/${id}`, {
         method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("sita_token")}`,
-          ...(localStorage.getItem("sita_role") ? { "X-User-Role": localStorage.getItem("sita_role")! } : {}),
-        },
       });
-      if (!res.ok) throw new Error("Gagal menghapus topik");
-      return res.json();
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? "Gagal menghapus topik");
+      return body;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["topics"] });
+    },
+    onError: (err: Error) => {
+      alert(`Gagal: ${err.message}`);
     },
   });
 
@@ -207,9 +233,10 @@ export function TopicsPage() {
     setFormDesc("");
     setFormFocus("Digital Forensics");
     setFormQuota(2);
-    // Dosen ID default
-    if (thesisSupervisors.length > 0) {
-      setFormLecturerId(thesisSupervisors[0].lecturerId);
+    if (isPureSupervisor && myLecturerOption) {
+      setFormLecturerId(myLecturerOption.id);
+    } else if (supervisorsWithQuota.length > 0) {
+      setFormLecturerId(supervisorsWithQuota[0]!.id);
     }
     setModalOpen(true);
   };
@@ -229,7 +256,6 @@ export function TopicsPage() {
     setEditingTopic(null);
   };
 
-  // Filter List
   const focusAreas = ["SEMUA", ...Array.from(new Set(topics.map((t) => t.focusArea)))];
   const filteredTopics = topics.filter((t) => {
     const matchSearch =
@@ -254,7 +280,7 @@ export function TopicsPage() {
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
             {isStudent
               ? "Jelajahi dan pilih tema riset tesis beserta dosen pembimbing yang Anda minati di awal semester."
-              : "Kelola daftar topik riset dan alokasi kuota bimbingan mahasiswa Magister Cybersecurity & Digital Forensics."}
+              : "Kelola daftar topik riset, persetujuan topik mandiri, dan alokasi kuota bimbingan mahasiswa."}
           </p>
         </div>
 
@@ -264,6 +290,75 @@ export function TopicsPage() {
           </Button>
         )}
       </div>
+
+      {/* Panel Persetujuan Topik Mandiri untuk Dosen / Pengelola Prodi */}
+      {!isStudent && canManage && pendingProposals.length > 0 && (
+        <Card className="shadow-xs border-amber-300 bg-amber-50/40">
+          <CardHeader className="p-4 pb-2">
+            <CardTitle className="text-sm sm:text-base flex items-center gap-2 text-amber-900">
+              <Clock size={17} className="text-amber-700" />
+              Pengajuan Topik Mandiri Menunggu Persetujuan ({pendingProposals.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-4 pt-2 space-y-2.5">
+            {pendingProposals.map((p) => (
+              <div
+                key={p.thesisId}
+                className="rounded-lg border border-amber-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-foreground">{p.title}</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">
+                    Mahasiswa: <strong className="text-foreground">{p.studentName}</strong> ({p.nim}) · Calon Pembimbing:{" "}
+                    <strong className="text-foreground">{p.lecturerName}</strong> · Diajukan {fmtDateTime(p.proposedAt)}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-xs h-8 border-rose-200 text-rose-700 hover:bg-rose-50"
+                    disabled={decideProposalMutation.isPending}
+                    onClick={() => {
+                      if (confirm(`Tolak pengajuan topik mandiri "${p.title}" dari ${p.studentName}?`)) {
+                        decideProposalMutation.mutate({ thesisId: p.thesisId, decision: "DITOLAK" });
+                      }
+                    }}
+                  >
+                    <XCircle size={14} className="mr-1" /> Tolak
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="text-xs h-8"
+                    disabled={decideProposalMutation.isPending}
+                    onClick={() => {
+                      if (confirm(`Setujui topik mandiri "${p.title}" dan aktifkan bimbingan untuk ${p.studentName}?`)) {
+                        decideProposalMutation.mutate({ thesisId: p.thesisId, decision: "DISETUJUI" });
+                      }
+                    }}
+                  >
+                    <Check size={14} className="mr-1" /> Setujui
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Status Pengajuan Mandiri Mahasiswa yang Sedang Menunggu Persetujuan */}
+      {isStudent && myPendingProposal && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-3.5 sm:p-4 text-xs sm:text-sm">
+          <div className="font-semibold text-amber-900 flex items-center gap-1.5">
+            <Clock size={16} /> Pengajuan Topik Mandiri Menunggu Persetujuan Dosen Pembimbing
+          </div>
+          <p className="text-amber-950 font-medium mt-1">"{myPendingProposal.title}"</p>
+          <p className="text-amber-800 text-xs mt-0.5">
+            Calon Dosen Pembimbing: <strong>{myPendingProposal.lecturerName}</strong> · Diajukan pada{" "}
+            {fmtDateTime(myPendingProposal.proposedAt)}
+          </p>
+        </div>
+      )}
 
       {/* Tab Switcher Mahasiswa: Topic Shopping vs Pengajuan Mandiri */}
       {isStudent && (
@@ -284,7 +379,7 @@ export function TopicsPage() {
             onClick={() => {
               setActiveTab("propose");
               if (!propLecturerId && supervisorsWithQuota.length > 0) {
-                const firstAvailable = supervisorsWithQuota.find((s: any) => s.isAvailable);
+                const firstAvailable = supervisorsWithQuota.find((s) => s.isAvailable);
                 if (firstAvailable) setPropLecturerId(firstAvailable.id);
               }
             }}
@@ -305,7 +400,7 @@ export function TopicsPage() {
           <CardHeader className="p-4 sm:p-5 pb-2">
             <CardTitle className="text-base sm:text-lg">Formulir Pengajuan Topik Mandiri</CardTitle>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Jika Anda tidak memilih topik dari katalog, Anda dapat mengusulkan tema riset mandiri dan memilih dosen pembimbing yang kuotanya masih tersedia.
+              Jika Anda tidak memilih topik dari katalog, Anda dapat mengusulkan tema riset mandiri kepada dosen pembimbing yang kuotanya masih tersedia untuk ditinjau dan disetujui.
             </p>
           </CardHeader>
           <CardContent className="p-4 sm:p-5 pt-2">
@@ -317,93 +412,91 @@ export function TopicsPage() {
                   Mahasiswa yang telah memilih topik atau memiliki judul tesis aktif tidak dapat memilih atau mengajukan topik baru lagi.
                 </p>
               </div>
+            ) : hasPendingProposal ? (
+              <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-4 text-xs sm:text-sm text-amber-900">
+                <span className="font-bold block mb-1">Pengajuan Topik Mandiri Anda Sedang Ditinjau</span>
+                Judul: <strong>"{myPendingProposal?.title}"</strong> (Calon Pembimbing: {myPendingProposal?.lecturerName}).
+                <p className="mt-1 text-amber-800">
+                  Silakan tunggu persetujuan dosen pembimbing sebelum mengajukan topik lainnya.
+                </p>
+              </div>
             ) : (
-            <form
-              className="flex flex-col gap-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!propLecturerId) {
-                  alert("Pilih dosen pembimbing tujuan");
-                  return;
-                }
-                proposeMutation.mutate({
-                  title: propTitle,
-                  description: propDesc,
-                  focusArea: propFocus,
-                  lecturerId: propLecturerId,
-                });
-              }}
-            >
-              <div>
-                <Label className="text-xs sm:text-sm">Judul Topik Riset yang Diajukan</Label>
-                <Input
-                  className="mt-1"
-                  placeholder="mis. Analisis Keamanan Protokol Komunikasi IoT Menggunakan Kriptografi Ringan"
-                  value={propTitle}
-                  onChange={(e) => setPropTitle(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <Label className="text-xs sm:text-sm">Bidang Fokus Riset</Label>
-                  <Select
-                    className="mt-1"
-                    value={propFocus}
-                    onChange={(e) => setPropFocus(e.target.value)}
-                  >
-                    <option value="Digital Forensics">Digital Forensics</option>
-                    <option value="Malware Analysis">Malware Analysis</option>
-                    <option value="Network Security">Network Security</option>
-                    <option value="Cloud Security">Cloud Security</option>
-                    <option value="Cryptography">Cryptography</option>
-                    <option value="Incident Response">Incident Response</option>
-                  </Select>
-                </div>
-
-                <div>
-                  <Label className="text-xs sm:text-sm">Pilih Dosen Pembimbing Tujuan (Batas Kuota Dinamis)</Label>
-                  <Select
-                    className="mt-1"
-                    value={propLecturerId}
-                    onChange={(e) => setPropLecturerId(e.target.value)}
-                    required
-                  >
-                    <option value="" disabled>-- Pilih Dosen Pembimbing --</option>
-                    {supervisorsWithQuota.map((lc: any) => (
-                      <option
-                        key={lc.id}
-                        value={lc.id}
-                        disabled={!lc.isAvailable}
-                      >
-                        {lc.name} ({lc.activeSupervisees}/{lc.quota} Bimbingan {!lc.isAvailable ? "— KUOTA PENUH" : "— Tersedia"})
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              </div>
-
-              <div>
-                <Label className="text-xs sm:text-sm">Deskripsi & Latar Belakang Riset</Label>
-                <Textarea
-                  rows={4}
-                  className="mt-1"
-                  placeholder="Jelaskan latar belakang masalah, urgensi riset, serta metode yang direncanakan…"
-                  value={propDesc}
-                  onChange={(e) => setPropDesc(e.target.value)}
-                  required
-                />
-              </div>
-
-              <Button
-                type="submit"
-                className="w-full sm:w-auto self-start mt-1"
-                disabled={proposeMutation.isPending}
+              <form
+                className="flex flex-col gap-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!propLecturerId) {
+                    alert("Pilih dosen pembimbing tujuan");
+                    return;
+                  }
+                  proposeMutation.mutate({
+                    title: propTitle,
+                    description: propDesc,
+                    focusArea: propFocus,
+                    lecturerId: propLecturerId,
+                  });
+                }}
               >
-                {proposeMutation.isPending ? "Mengajukan Topik…" : "Ajukan Topik ke Dosen Pembimbing"}
-              </Button>
-            </form>
+                <div>
+                  <Label className="text-xs sm:text-sm">Judul Topik Riset yang Diajukan</Label>
+                  <Input
+                    className="mt-1"
+                    placeholder="mis. Analisis Keamanan Protokol Komunikasi IoT Menggunakan Kriptografi Ringan"
+                    value={propTitle}
+                    onChange={(e) => setPropTitle(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label className="text-xs sm:text-sm">Bidang Fokus Riset</Label>
+                    <Select className="mt-1" value={propFocus} onChange={(e) => setPropFocus(e.target.value)}>
+                      <option value="Digital Forensics">Digital Forensics</option>
+                      <option value="Malware Analysis">Malware Analysis</option>
+                      <option value="Network Security">Network Security</option>
+                      <option value="Cloud Security">Cloud Security</option>
+                      <option value="Cryptography">Cryptography</option>
+                      <option value="Incident Response">Incident Response</option>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <Label className="text-xs sm:text-sm">Pilih Dosen Pembimbing Tujuan (Batas Kuota Dinamis)</Label>
+                    <Select
+                      className="mt-1"
+                      value={propLecturerId}
+                      onChange={(e) => setPropLecturerId(e.target.value)}
+                      required
+                    >
+                      <option value="" disabled>
+                        -- Pilih Dosen Pembimbing --
+                      </option>
+                      {supervisorsWithQuota.map((lc) => (
+                        <option key={lc.id} value={lc.id} disabled={!lc.isAvailable}>
+                          {lc.name} ({lc.activeSupervisees}/{lc.quota} Bimbingan {!lc.isAvailable ? "— KUOTA PENUH" : "— Tersedia"})
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+
+                <div>
+                  <Label className="text-xs sm:text-sm">Deskripsi & Latar Belakang Riset</Label>
+                  <Textarea
+                    rows={4}
+                    className="mt-1"
+                    placeholder="Jelaskan latar belakang masalah, urgensi riset, serta metode yang direncanakan…"
+                    value={propDesc}
+                    onChange={(e) => setPropDesc(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <Button type="submit" className="w-full sm:w-auto self-start mt-1" disabled={proposeMutation.isPending}>
+                  {proposeMutation.isPending ? "Mengajukan Topik…" : "Ajukan Topik ke Dosen Pembimbing"}
+                </Button>
+              </form>
             )}
           </CardContent>
         </Card>
@@ -411,169 +504,172 @@ export function TopicsPage() {
         <>
           {/* Bar Pencarian & Filter Bidang Fokus */}
           <Card className="shadow-xs p-3 sm:p-4">
-        <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-center">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari judul riset, kata kunci, atau nama dosen pembimbing..."
-              className="pl-9 text-xs sm:text-sm h-9"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <Label className="text-xs sm:text-sm shrink-0 text-muted-foreground hidden sm:inline">Bidang:</Label>
-            <Select
-              value={selectedFocus}
-              onChange={(e) => setSelectedFocus(e.target.value)}
-              className="w-full sm:w-52 text-xs sm:text-sm h-9"
-            >
-              {focusAreas.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </Select>
-          </div>
-        </div>
-      </Card>
-
-      {/* Status Mahasiswa saat ini */}
-      {isStudent && myThesis && (
-        <div className="rounded-lg border border-primary/20 bg-primary/5 p-3.5 sm:p-4 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="font-semibold text-primary flex items-center gap-1.5">
-              <BookOpen size={16} /> Topik & Dosen Pembimbing Anda Saat Ini:
+            <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-stretch sm:items-center">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari judul riset, kata kunci, atau nama dosen pembimbing..."
+                  className="pl-9 text-xs sm:text-sm h-9"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <Label className="text-xs sm:text-sm shrink-0 text-muted-foreground hidden sm:inline">Bidang:</Label>
+                <Select
+                  value={selectedFocus}
+                  onChange={(e) => setSelectedFocus(e.target.value)}
+                  className="w-full sm:w-52 text-xs sm:text-sm h-9"
+                >
+                  {focusAreas.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
-            <p className="text-foreground font-medium mt-1">{myThesis.title}</p>
-            <div className="text-muted-foreground text-xs mt-0.5">
-              Pembimbing: {myThesis.supervisors?.[0]?.name ?? "Belum ditentukan"} ({myThesis.stage})
+          </Card>
+
+          {/* Status Mahasiswa saat ini */}
+          {isStudent && myThesis && (
+            <div className="rounded-lg border border-primary/20 bg-primary/5 p-3.5 sm:p-4 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="font-semibold text-primary flex items-center gap-1.5">
+                  <BookOpen size={16} /> Topik & Dosen Pembimbing Anda Saat Ini:
+                </div>
+                <p className="text-foreground font-medium mt-1">{myThesis.title}</p>
+                <div className="text-muted-foreground text-xs mt-0.5">
+                  Pembimbing: {myThesis.supervisors?.[0]?.name ?? "Belum ditentukan"} ({myThesis.stage})
+                </div>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => nav({ to: "/" })} className="text-xs h-8 whitespace-nowrap self-start sm:self-auto">
+                Lihat di Dashboard
+              </Button>
             </div>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => nav({ to: "/" })} className="text-xs h-8 whitespace-nowrap self-start sm:self-auto">
-            Lihat di Dashboard
-          </Button>
-        </div>
-      )}
+          )}
 
-      {/* Grid Katalog Topik */}
-      {isLoading ? (
-        <p className="text-xs sm:text-sm text-muted-foreground p-4">Memuat katalog topik…</p>
-      ) : filteredTopics.length === 0 ? (
-        <Card className="p-8 text-center text-xs sm:text-sm text-muted-foreground">
-          Tidak ada topik riset yang cocok dengan kriteria pencarian Anda.
-        </Card>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {filteredTopics.map((topic) => {
-            const isFull = topic.taken >= topic.quota;
-            const remainingQuota = Math.max(0, topic.quota - topic.taken);
-            const isCurrentTopic = isStudent && myThesis?.title === topic.title;
+          {/* Grid Katalog Topik */}
+          {isLoading ? (
+            <p className="text-xs sm:text-sm text-muted-foreground p-4">Memuat katalog topik…</p>
+          ) : filteredTopics.length === 0 ? (
+            <Card className="p-8 text-center text-xs sm:text-sm text-muted-foreground">
+              Tidak ada topik riset yang cocok dengan kriteria pencarian Anda.
+            </Card>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {filteredTopics.map((topic) => {
+                const isFull = topic.taken >= topic.quota || topic.status !== "TERSEDIA";
+                const remainingQuota = Math.max(0, topic.quota - topic.taken);
+                const isCurrentTopic = isStudent && myThesis?.title === topic.title;
+                const canEditThis =
+                  canDelete || (isPureSupervisor && Boolean(me?.nip && topic.lecturer.nip === me.nip));
 
-            return (
-              <Card key={topic.id} className="flex flex-col justify-between shadow-xs border-border hover:border-primary/40 transition-all">
-                <CardHeader className="p-4 sm:p-5 pb-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-primary/10 text-primary">
-                      {topic.focusArea}
-                    </span>
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                        isFull
-                          ? "bg-rose-100 text-rose-800"
-                          : topic.taken > 0
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-emerald-100 text-emerald-800"
-                      }`}
-                    >
-                      {isFull ? "Kuota Penuh" : `Sisa Kuota: ${remainingQuota} dari ${topic.quota}`}
-                    </span>
-                  </div>
-                  <CardTitle className="text-base sm:text-lg font-bold text-foreground leading-snug">
-                    {topic.title}
-                  </CardTitle>
-                </CardHeader>
-
-                <CardContent className="p-4 sm:p-5 pt-2 flex flex-col gap-3.5 flex-1 justify-between">
-                  {/* Deskripsi Topik */}
-                  <p className="text-xs sm:text-sm text-muted-foreground line-clamp-3 leading-relaxed">
-                    {topic.description}
-                  </p>
-
-                  {/* Profil Dosen Pembimbing */}
-                  <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs">
-                    <div className="font-semibold text-foreground flex items-center gap-1.5">
-                      <UserCheck size={14} className="text-primary" /> {topic.lecturer.name}
-                    </div>
-                    <div className="text-muted-foreground mt-0.5">NIP: {topic.lecturer.nip}</div>
-                    {topic.lecturer.expertise && (
-                      <div className="text-muted-foreground italic mt-0.5 truncate">
-                        Keahlian: {topic.lecturer.expertise}
+                return (
+                  <Card key={topic.id} className="flex flex-col justify-between shadow-xs border-border hover:border-primary/40 transition-all">
+                    <CardHeader className="p-4 sm:p-5 pb-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-primary/10 text-primary">
+                          {topic.focusArea}
+                        </span>
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                            isFull
+                              ? "bg-rose-100 text-rose-800"
+                              : topic.taken > 0
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {isFull ? "Kuota Penuh" : `Sisa Kuota: ${remainingQuota} dari ${topic.quota}`}
+                        </span>
                       </div>
-                    )}
-                  </div>
+                      <CardTitle className="text-base sm:text-lg font-bold text-foreground leading-snug">
+                        {topic.title}
+                      </CardTitle>
+                    </CardHeader>
 
-                  {/* Tombol Aksi */}
-                  <div className="pt-2 border-t border-border flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-muted-foreground">{topic.term}</span>
+                    <CardContent className="p-4 sm:p-5 pt-2 flex flex-col gap-3.5 flex-1 justify-between">
+                      <p className="text-xs sm:text-sm text-muted-foreground line-clamp-3 leading-relaxed">
+                        {topic.description}
+                      </p>
 
-                    {/* Aksi Mahasiswa */}
-                    {isStudent && (
-                      <div>
-                        {isCurrentTopic ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-                            <Check size={14} /> Topik Aktif Anda
-                          </span>
-                        ) : hasActiveTopic ? null : (
-                          <Button
-                            size="sm"
-                            disabled={isFull || selectMutation.isPending}
-                            onClick={() => {
-                              if (confirm(`Pilih topik "${topic.title}" dan tetapkan ${topic.lecturer.name} sebagai Pembimbing 1?`)) {
-                                selectMutation.mutate(topic.id);
-                              }
-                            }}
-                            className="text-xs h-8 px-3"
-                          >
-                            {isFull ? "Penuh" : "Pilih Topik Ini"}
-                          </Button>
+                      <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs">
+                        <div className="font-semibold text-foreground flex items-center gap-1.5">
+                          <UserCheck size={14} className="text-primary" /> {topic.lecturer.name}
+                        </div>
+                        <div className="text-muted-foreground mt-0.5">NIP: {topic.lecturer.nip}</div>
+                        {topic.lecturer.expertise && (
+                          <div className="text-muted-foreground italic mt-0.5 truncate">
+                            Keahlian: {topic.lecturer.expertise}
+                          </div>
                         )}
                       </div>
-                    )}
 
-                    {/* Aksi Admin / Dosen */}
-                    {canManage && (
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="text-xs h-8 px-2.5"
-                          onClick={() => openEditModal(topic)}
-                        >
-                          <Edit2 size={13} className="mr-1" /> Edit
-                        </Button>
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          className="text-xs h-8 px-2.5"
-                          onClick={() => {
-                            if (confirm(`Hapus topik "${topic.title}"?`)) {
-                              deleteMutation.mutate(topic.id);
-                            }
-                          }}
-                        >
-                          <Trash2 size={13} />
-                        </Button>
+                      <div className="pt-2 border-t border-border flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">{topic.term}</span>
+
+                        {isStudent && (
+                          <div>
+                            {isCurrentTopic ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
+                                <Check size={14} /> Topik Aktif Anda
+                              </span>
+                            ) : hasActiveTopic || hasPendingProposal ? null : (
+                              <Button
+                                size="sm"
+                                disabled={isFull || selectMutation.isPending}
+                                onClick={() => {
+                                  if (confirm(`Pilih topik "${topic.title}" dan tetapkan ${topic.lecturer.name} sebagai Pembimbing 1?`)) {
+                                    selectMutation.mutate(topic.id);
+                                  }
+                                }}
+                                className="text-xs h-8 px-3"
+                              >
+                                {isFull ? "Penuh" : "Pilih Topik Ini"}
+                              </Button>
+                            )}
+                          </div>
+                        )}
+
+                        {canManage && (
+                          <div className="flex items-center gap-1.5">
+                            {canEditThis && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="text-xs h-8 px-2.5"
+                                onClick={() => openEditModal(topic)}
+                              >
+                                <Edit2 size={13} className="mr-1" /> Edit
+                              </Button>
+                            )}
+                            {canDelete && (
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                className="text-xs h-8 px-2.5"
+                                disabled={topic.taken > 0}
+                                title={topic.taken > 0 ? "Topik yang sudah diambil mahasiswa tidak dapat dihapus" : "Hapus topik"}
+                                onClick={() => {
+                                  if (confirm(`Hapus topik "${topic.title}"?`)) {
+                                    deleteMutation.mutate(topic.id);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={13} />
+                              </Button>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-      </>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {/* Modal Tambah / Edit Topik */}
@@ -618,21 +714,15 @@ export function TopicsPage() {
                   className="mt-1 text-xs sm:text-sm"
                   value={formLecturerId}
                   onChange={(e) => setFormLecturerId(e.target.value)}
+                  disabled={isPureSupervisor && Boolean(myLecturerOption)}
                   required
                 >
                   <option value="">-- Pilih Dosen Pembimbing --</option>
-                  {thesisSupervisors.map((s: any) => (
-                    <option key={s.lecturerId} value={s.lecturerId}>
-                      {s.name} ({s.type.replace("_", " ")})
+                  {supervisorsWithQuota.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} (NIP: {s.nip})
                     </option>
                   ))}
-                  {/* Fallback jika thesisSupervisors kosong */}
-                  {thesisSupervisors.length === 0 &&
-                    supervisors.map((s: any) => (
-                      <option key={s.userId} value={s.userId}>
-                        {s.name} (NIP: {s.nip})
-                      </option>
-                    ))}
                 </Select>
               </div>
 
@@ -651,7 +741,7 @@ export function TopicsPage() {
                   <Label className="text-xs sm:text-sm">Kuota Mahasiswa</Label>
                   <Input
                     type="number"
-                    min={1}
+                    min={editingTopic ? Math.max(1, editingTopic.taken) : 1}
                     max={10}
                     className="mt-1 text-xs sm:text-sm"
                     value={formQuota}

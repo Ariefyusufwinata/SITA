@@ -4,7 +4,10 @@ import { sql } from "drizzle-orm";
 import { db, pool, schema as s } from "./index";
 
 function runSeed() {
-  spawnSync("bun", ["src/db/seed.ts"], { stdio: "inherit" });
+  const res = spawnSync("bun", ["src/db/seed.ts"], { stdio: "inherit" });
+  if (res.status !== 0) {
+    throw new Error(`Seeding gagal dengan kode keluar ${res.status}`);
+  }
 }
 
 async function preMigrateUsers() {
@@ -36,6 +39,7 @@ async function preMigrateUsers() {
 
 async function ensureRoles() {
   for (const code of ROLE_CODES) {
+    if (!/^[A-Z_]+$/.test(code)) continue;
     await db.execute(sql.raw(`ALTER TYPE role_code ADD VALUE IF NOT EXISTS '${code}'`)).catch(() => {});
   }
   await db
@@ -68,6 +72,16 @@ async function ensureSeminarSchema() {
   `);
 }
 
+async function ensureTotpSchema() {
+  await db.execute(sql`
+    ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS totp_secret_enc text,
+      ADD COLUMN IF NOT EXISTS totp_pending_secret_enc text,
+      ADD COLUMN IF NOT EXISTS totp_enabled boolean NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS totp_last_step integer;
+  `);
+}
+
 async function main() {
   const isPre = process.argv.includes("--pre");
   try {
@@ -76,11 +90,19 @@ async function main() {
 
     await ensureRoles();
     await ensureSeminarSchema();
+    await ensureTotpSchema();
     const res = await db.execute(sql`SELECT count(*) as cnt FROM users`);
     const count = Number(res.rows[0]?.cnt ?? 0);
-    if (count === 0) {
-      console.log("Database masih kosong. Menjalankan seed data awal...");
+
+    const allowAutoSeed =
+      process.env.AUTO_SEED === "true" ||
+      (process.env.NODE_ENV !== "production" && process.env.AUTO_SEED !== "false");
+
+    if (count === 0 && allowAutoSeed) {
+      console.log("Database kosong dan AUTO_SEED diizinkan. Menjalankan seed data awal...");
       runSeed();
+    } else if (count === 0) {
+      console.log("Database kosong (AUTO_SEED dinonaktifkan pada mode production).");
     } else {
       console.log(`Database sudah memiliki ${count} pengguna. Skema & role terverifikasi.`);
     }
@@ -89,8 +111,9 @@ async function main() {
       console.log("Pre-migrasi dilewati (database belum siap atau tabel belum ada).");
       return;
     }
-    console.log("Tabel belum siap atau terjadi kendala, mencoba seed...", e);
-    runSeed();
+    // JANGAN memanggil runSeed() di blok catch karena seed.ts melakukan TRUNCATE CASCADE!
+    console.error("Gagal memverifikasi skema basis data saat inisialisasi:", e);
+    process.exitCode = 1;
   }
 }
 

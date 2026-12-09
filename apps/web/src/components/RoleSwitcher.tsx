@@ -1,22 +1,25 @@
 import { useState, useRef, useEffect } from "react";
-import { ArrowLeftRight, Check, ChevronDown, ShieldCheck, Sparkles } from "lucide-react";
+import { Check, ChevronDown, ShieldCheck } from "lucide-react";
 import { ROLE_LABELS, type ROLE_CODES } from "@sita/shared";
+import { useQueryClient } from "@tanstack/react-query";
 import { auth } from "@/lib/api";
 import { useMe } from "./Layout";
+import { RoleSwitchAuthModal } from "./RoleSwitchAuthModal";
 
 type Role = (typeof ROLE_CODES)[number];
 
 export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [pendingRole, setPendingRole] = useState<Role | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const { data: me } = useMe();
+  const qc = useQueryClient();
 
-  // Ambil peran aktif dan daftar peran langsung dari localStorage (sita_role)
-  const activeRole = auth.role as Role;
-  const localRoles = auth.roles as Role[];
-  const hasMultipleRoles = localRoles.length > 1;
+  const activeRole = (me?.role ?? auth.role) as Role;
+  const serverRoles = ((me?.roles ?? auth.roles) || []) as Role[];
+  const hasMultipleRoles = serverRoles.length > 1;
+  const totpEnabled = Boolean(me?.totpEnabled ?? auth.totpEnabled);
 
-  // Tutup dropdown saat klik di luar
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
@@ -29,28 +32,31 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
     }
   }, [open]);
 
-  // Fungsi switch role murni dari local storage (Vulnerable Testing Mode)
-  const handleSwitchRole = (targetRole: Role) => {
-    auth.setActiveRole(targetRole);
+  const handleSelectRole = (targetRole: Role) => {
+    if (targetRole === activeRole) return;
     setOpen(false);
-    // Reload halaman agar seluruh loader, router guard, dan menu header membaca peran baru dari localStorage
-    window.location.href = "/";
+    setPendingRole(targetRole);
   };
 
   return (
     <div className={`relative ${fullWidth ? "w-full" : ""}`} ref={containerRef}>
-      {/* Tombol Utama Switcher di Navbar */}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         disabled={!hasMultipleRoles}
-        className={`inline-flex items-center justify-between gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all shadow-2xs ${hasMultipleRoles
-          ? "border-red-200 bg-red-50/90 text-red-900 hover:bg-red-100 hover:border-red-300 cursor-pointer"
-          : "border-border bg-muted/40 text-muted-foreground cursor-default"
-          } ${fullWidth ? "w-full" : ""} ${open ? "ring-2 ring-primary/20 border-primary" : ""}`}
-        title={hasMultipleRoles ? "Klik untuk ganti peran aktif dari localStorage" : "Akun ini hanya memiliki 1 peran di localStorage"}
+        className={`inline-flex items-center justify-between gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all shadow-2xs ${
+          hasMultipleRoles
+            ? "border-red-200 bg-red-50/90 text-red-900 hover:bg-red-100 hover:border-red-300 cursor-pointer"
+            : "border-border bg-muted/40 text-muted-foreground cursor-default"
+        } ${fullWidth ? "w-full" : ""} ${open ? "ring-2 ring-primary/20 border-primary" : ""}`}
+        title={
+          hasMultipleRoles
+            ? "Klik untuk ganti peran aktif (dilindungi kode Authenticator)"
+            : "Akun ini hanya memiliki 1 peran"
+        }
       >
         <div className="flex items-center gap-1.5 truncate">
+          <ShieldCheck size={13} className="text-primary shrink-0" />
           <span className="truncate">
             <strong className="text-primary font-bold">{ROLE_LABELS[activeRole] ?? activeRole}</strong>
           </span>
@@ -60,27 +66,26 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
         )}
       </button>
 
-      {/* Popover Dropdown Switcher */}
       {open && hasMultipleRoles && (
         <div
-          className={`absolute z-50 mt-2 rounded-xl border border-border bg-white shadow-xl overflow-hidden ${fullWidth ? "left-0 right-0 w-full" : "right-0 w-72 sm:w-80"
-            }`}
+          className={`absolute z-50 mt-2 rounded-xl border border-border bg-white shadow-xl overflow-hidden ${
+            fullWidth ? "left-0 right-0 w-full" : "right-0 w-72 sm:w-80"
+          }`}
         >
-
-          {/* Daftar Role dari localStorage */}
           <div className="p-2 space-y-1">
-            {localRoles.map((r) => {
+            {serverRoles.map((r) => {
               const isCurrent = r === activeRole;
               return (
                 <button
                   key={r}
                   type="button"
                   disabled={isCurrent}
-                  onClick={() => handleSwitchRole(r)}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-xs transition-all ${isCurrent
-                    ? "bg-primary text-white font-bold shadow-2xs"
-                    : "hover:bg-muted text-foreground border border-transparent hover:border-border cursor-pointer font-medium"
-                    }`}
+                  onClick={() => handleSelectRole(r)}
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-xs transition-all ${
+                    isCurrent
+                      ? "bg-primary text-white font-bold shadow-2xs"
+                      : "hover:bg-muted text-foreground border border-transparent hover:border-border cursor-pointer font-medium"
+                  }`}
                 >
                   <div className="flex items-center gap-2">
                     {isCurrent ? (
@@ -94,15 +99,22 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
                   {isCurrent ? (
                     <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-semibold">Aktif</span>
                   ) : (
-                    <span className="text-[11px] text-primary font-semibold hover:underline">Ganti</span>
+                    <span className="text-[11px] text-primary font-semibold hover:underline">OTP ➜</span>
                   )}
                 </button>
               );
             })}
           </div>
-
         </div>
       )}
+
+      <RoleSwitchAuthModal
+        open={Boolean(pendingRole)}
+        targetRole={pendingRole}
+        totpEnabled={totpEnabled}
+        onClose={() => setPendingRole(null)}
+        onSuccess={() => qc.invalidateQueries({ queryKey: ["me"] })}
+      />
     </div>
   );
 }
