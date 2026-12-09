@@ -33,23 +33,32 @@ Seluruh temuan pada [docs/AUDIT_SECURITY.md](docs/AUDIT_SECURITY.md) dan katalog
 > **Dokumentasi remediasi & arsitektur keamanan:** lihat [docs/REMEDIATION_REPORT.md](docs/REMEDIATION_REPORT.md), [docs/SECURITY_ARCHITECTURE.md](docs/SECURITY_ARCHITECTURE.md), dan diagram [docs/SITA_SECURITY_ARCHITECTURE.drawio](docs/SITA_SECURITY_ARCHITECTURE.drawio).
 
 ## Docker
-Pastikan `.env` memiliki `POSTGRES_PASSWORD` dan `JWT_SECRET` (minimal 32 karakter):
+Satu file `docker-compose.yml` mendukung dua mode.
+
+### A. Database eksternal (Dokploy / managed DB)
+Isi Environment:
+```env
+DATABASE_URL=postgresql://user:password@host:5432/sita
+JWT_SECRET=<minimal 32 karakter>
+```
+Lalu jalankan:
 ```bash
 docker compose up -d --build
-docker compose exec api bunx drizzle-kit push --force   # buat skema (sekali)
-docker compose exec api bun src/db/seed.ts              # data awal (opsional untuk lab)
 ```
-Buka http://localhost:3000 (Nginx menyajikan web dengan *Content-Security-Policy* & *security headers* serta memproxy `/api` ke container `api`).
+Service `db` lokal **tidak dijalankan** (profile `local-db` nonaktif), jadi `POSTGRES_*` tidak diperlukan.
 
-### Dokploy — Database Eksternal
-Gunakan `docker-compose.dokploy.yml` jika database berada di luar stack (managed DB / server lain). Compose ini **tidak menjalankan PostgreSQL lokal** dan **tidak memerlukan `POSTGRES_*`**.
+### B. PostgreSQL lokal (khusus dev)
+```bash
+docker compose --profile local-db up -d --build
+```
+Set `POSTGRES_PASSWORD` (opsional `POSTGRES_DB` / `POSTGRES_USER`) dan **kosongkan `DATABASE_URL`** agar API memakai service `db` lokal.
 
-1. Di Dokploy, set **Compose Path** ke `./docker-compose.dokploy.yml`.
-2. Isi tab **Environment** dari [`.env.dokploy.example`](.env.dokploy.example).
-3. Wajib: `DATABASE_URL` dan `JWT_SECRET` (minimal 32 karakter).
-4. Jika `PAYLOAD_ENCRYPTION=true`, isi `PAYLOAD_PRIVATE_KEY` dan `VITE_PAYLOAD_PUBLIC_KEY` sebagai pasangan. Jika belum siap, set `PAYLOAD_ENCRYPTION=false`.
-5. Set `AUTO_SEED=true` pada deploy pertama (seed hanya jalan saat tabel `users` kosong), lalu boleh `false`.
-6. Pastikan database eksternal dapat dijangkau dari container dan lakukan backup sebelum deploy.
+Catatan:
+- `JWT_SECRET` wajib minimal 32 karakter.
+- `AUTO_SEED=true` pada deploy pertama agar seed berjalan saat tabel `users` kosong.
+- Jika `PAYLOAD_ENCRYPTION=true`, isi `PAYLOAD_PRIVATE_KEY` dan `VITE_PAYLOAD_PUBLIC_KEY` sebagai pasangan. Jika belum siap, set `PAYLOAD_ENCRYPTION=false`.
+- Untuk membuat skema/seed manual: `docker compose exec api bunx drizzle-kit push --force` lalu `docker compose exec api bun src/db/seed.ts`.
+- Buka http://localhost:3000 (Nginx menyajikan web dengan CSP & security headers serta memproxy `/api` ke container `api`).
 
 ## Kredensial Akun Seed (Pengujian Lokal)
 Daftar lengkap seluruh 13 akun pengujian (Mahasiswa, Dosen Pembimbing/Penguji/Kaprodi/Koordinator, dan Admin) beserta NIM/NIP, email, kuota, dan kondisi data awalnya tersimpan di **[docs/LOGIN_ACCOUNTS.md](docs/LOGIN_ACCOUNTS.md)**.

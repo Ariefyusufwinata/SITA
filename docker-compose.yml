@@ -1,13 +1,24 @@
+# Compose utama SITA.
+#
+# Dua mode:
+# 1. Database eksternal (default, cocok untuk Dokploy):
+#    - Set DATABASE_URL ke database eksternal.
+#    - Service db TIDAK dijalankan (profile local-db tidak aktif).
+#    - Tidak perlu POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD.
+#
+# 2. PostgreSQL lokal (khusus dev):
+#    - docker compose --profile local-db up -d --build
+#    - Set POSTGRES_PASSWORD (dan opsional POSTGRES_DB/POSTGRES_USER).
+#    - Kosongkan DATABASE_URL agar API memakai service db lokal.
 services:
-  # Untuk deployment Dokploy dengan database eksternal (tanpa DB lokal),
-  # gunakan docker-compose.dokploy.yml dan .env.dokploy.example.
   db:
+    profiles: ["local-db"]
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-sita_msf}
       POSTGRES_USER: ${POSTGRES_USER:-sita}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD wajib diisi di .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sita_local_dev_only}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -23,11 +34,11 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-production}
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-sita}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-sita_msf}}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-sita}:${POSTGRES_PASSWORD:-sita_local_dev_only}@db:5432/${POSTGRES_DB:-sita_msf}}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET minimal 32 karakter wajib diisi di .env}
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
       PORT: "3000"
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       ENABLE_DEV_AUTH: ${ENABLE_DEV_AUTH:-false}
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
       AUTO_SEED: ${AUTO_SEED:-false}
@@ -39,6 +50,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+        required: false
     volumes:
       - uploads:/app/apps/api/uploads
     expose:
