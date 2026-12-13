@@ -267,7 +267,7 @@ export function TopicsPage() {
   });
 
   return (
-    <div className="flex flex-col gap-4 sm:gap-6 max-w-6xl">
+    <div className="flex flex-col gap-5 sm:gap-6 w-full max-w-6xl mx-auto">
       {/* Header Halaman Responsif */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>

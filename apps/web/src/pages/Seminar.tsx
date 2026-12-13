@@ -1,14 +1,57 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
-import { Calendar, CheckCircle2, Clock, ExternalLink, FileText, Info, MapPin, ShieldCheck, UserCheck, Users } from "lucide-react";
-import { auth, client, unwrap } from "@/lib/api";
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  Info,
+  MapPin,
+  Paperclip,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  UserCheck,
+  Users,
+  X,
+} from "lucide-react";
+import { apiFetch, auth, client, unwrap } from "@/lib/api";
 import { fmtDateTime, safeExternalUrl } from "@/lib/utils";
 import { useMe } from "@/components/Layout";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Textarea } from "@/components/ui";
 
 const SCORES = [1, 2, 3, 4, 5];
 const ASSIGNER_ROLES = new Set(["KEPALA_PRODI", "KOORDINATOR", "ADMIN_PRODI", "ADMIN_TI"]);
+const MAX_SEMINAR_FILES = 10;
+
+interface SeminarFileItem {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
+type PreviewKind = "pdf" | "image" | "text" | null;
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function getSeminarPreviewKind(mimeType: string, fileName: string): PreviewKind {
+  const mime = mimeType.toLowerCase();
+  const ext = fileName.toLowerCase().split(".").pop() ?? "";
+  if (mime === "application/pdf" || ext === "pdf") return "pdf";
+  if (mime === "image/png" || mime === "image/jpeg" || ["png", "jpg", "jpeg"].includes(ext)) return "image";
+  if (mime.startsWith("text/plain") || ext === "txt") return "text";
+  return null;
+}
 
 function toDateTimeLocal(iso: string | null): string {
   if (!iso) return "";
@@ -133,6 +176,43 @@ export function SeminarPage() {
   const [examiner1Id, setExaminer1Id] = useState("");
   const [examiner2Id, setExaminer2Id] = useState("");
 
+  // Multi-file upload & preview state
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
+  const [previewingFileId, setPreviewingFileId] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<{
+    seminarId: string;
+    file: SeminarFileItem;
+    kind: Exclude<PreviewKind, null>;
+    objectUrl?: string;
+    textContent?: string;
+  } | null>(null);
+  const submitFileInputRef = useRef<HTMLInputElement | null>(null);
+  const appendFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const closePreview = () => {
+    setPreviewState((prev) => {
+      if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    if (!previewState) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePreview();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewState]);
+
+  useEffect(() => {
+    return () => {
+      if (previewState?.objectUrl) URL.revokeObjectURL(previewState.objectUrl);
+    };
+  }, [previewState?.objectUrl]);
+
   // Data untuk mahasiswa
   const eligibility = useQuery({
     queryKey: ["seminar-eligibility"],
@@ -145,6 +225,28 @@ export function SeminarPage() {
     queryFn: () => unwrap(client.api.seminars.my.$get()),
     enabled: isStudent,
   });
+
+  const publicTemplatesQuery = useQuery<
+    {
+      id: string;
+      title: string;
+      category: string;
+      publicUrl: string;
+      file: { fileName: string; sizeBytes: number } | null;
+    }[]
+  >({
+    queryKey: ["public-seminar-templates"],
+    enabled: isStudent,
+    queryFn: async () => {
+      const res = await apiFetch("/api/documents/public");
+      if (!res.ok) return [];
+      const list = await res.json();
+      return Array.isArray(list)
+        ? list.filter((d: any) => d.category === "SEMINAR" || d.category === "TEMPLATE")
+        : [];
+    },
+  });
+  const seminarTemplates = publicTemplatesQuery.data ?? [];
 
   // Data untuk dosen & admin
   const allSeminars = useQuery({
@@ -171,17 +273,152 @@ export function SeminarPage() {
     setExaminer2Id(ex2?.lecturerId ?? "");
   }, [selectedSeminar?.id, selectedSeminar?.scheduledAt, selectedSeminar?.location]);
 
-  // Mutation Mahasiswa Submit Seminar
+  // Mutation Mahasiswa Submit Seminar (mendukung multi-file upload + opsional tautan URL)
   const submitSeminar = useMutation({
-    mutationFn: async (val: { proposalDocumentUrl: string; presentationNotes: string }) => {
-      return unwrap(client.api.seminars.$post({ json: val }));
+    mutationFn: async (val: { proposalDocumentUrl: string; presentationNotes: string; files: File[] }) => {
+      const formData = new FormData();
+      formData.append("proposalDocumentUrl", val.proposalDocumentUrl.trim());
+      formData.append("presentationNotes", val.presentationNotes);
+      for (const f of val.files) {
+        formData.append("files", f);
+      }
+
+      const res = await apiFetch("/api/seminars", {
+        method: "POST",
+        body: formData,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error ?? "Gagal mengajukan pendaftaran seminar");
+      return body;
     },
     onSuccess: () => {
+      setSelectedFiles([]);
+      setFileError(null);
+      if (submitFileInputRef.current) submitFileInputRef.current.value = "";
       qc.invalidateQueries({ queryKey: ["my-seminar"] });
       qc.invalidateQueries({ queryKey: ["seminar-eligibility"] });
       qc.invalidateQueries({ queryKey: ["thesis-me"] });
     },
   });
+
+  // Mutation Mahasiswa Tambah Multi-File ke Seminar yang Sudah Diajukan
+  const uploadExtraFiles = useMutation({
+    mutationFn: async ({ seminarId, files }: { seminarId: string; files: File[] }) => {
+      const formData = new FormData();
+      for (const f of files) {
+        formData.append("files", f);
+      }
+      const res = await apiFetch(`/api/seminars/${seminarId}/files`, {
+        method: "POST",
+        body: formData,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error ?? "Gagal mengunggah berkas tambahan");
+      return body;
+    },
+    onSuccess: () => {
+      setFileError(null);
+      if (appendFileInputRef.current) appendFileInputRef.current.value = "";
+      qc.invalidateQueries({ queryKey: ["my-seminar"] });
+      qc.invalidateQueries({ queryKey: ["all-seminars"] });
+    },
+    onError: (err: any) => {
+      setFileError(err?.message ?? "Gagal mengunggah berkas tambahan");
+    },
+  });
+
+  // Mutation Mahasiswa Hapus Berkas Lampiran Seminar
+  const deleteSeminarFile = useMutation({
+    mutationFn: async ({ seminarId, fileId }: { seminarId: string; fileId: string }) => {
+      const res = await apiFetch(`/api/seminars/${seminarId}/files/${fileId}`, {
+        method: "DELETE",
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error ?? "Gagal menghapus berkas");
+      return body;
+    },
+    onSuccess: () => {
+      setFileError(null);
+      qc.invalidateQueries({ queryKey: ["my-seminar"] });
+      qc.invalidateQueries({ queryKey: ["all-seminars"] });
+    },
+    onError: (err: any) => {
+      setFileError(err?.message ?? "Gagal menghapus berkas");
+    },
+  });
+
+  const handleDownloadSeminarFile = async (seminarId: string, file: SeminarFileItem) => {
+    setDownloadingFileId(file.id);
+    setFileError(null);
+    try {
+      const res = await apiFetch(`/api/seminars/${seminarId}/files/${file.id}/download`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error ?? "Gagal mengunduh berkas");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setFileError(err?.message ?? "Gagal mengunduh berkas");
+    } finally {
+      setDownloadingFileId(null);
+    }
+  };
+
+  const handlePreviewSeminarFile = async (seminarId: string, file: SeminarFileItem) => {
+    const kind = getSeminarPreviewKind(file.mimeType, file.fileName);
+    if (!kind) return;
+
+    setPreviewingFileId(file.id);
+    setFileError(null);
+    try {
+      const res = await apiFetch(`/api/seminars/${seminarId}/files/${file.id}/download?inline=1`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error ?? "Gagal memuat preview berkas");
+      }
+      const rawBlob = await res.blob();
+      if (kind === "text") {
+        const textContent = await rawBlob.text();
+        closePreview();
+        setPreviewState({ seminarId, file, kind, textContent });
+      } else {
+        const typedBlob =
+          kind === "pdf" && rawBlob.type !== "application/pdf"
+            ? new Blob([rawBlob], { type: "application/pdf" })
+            : rawBlob;
+        const objectUrl = URL.createObjectURL(typedBlob);
+        closePreview();
+        setPreviewState({ seminarId, file, kind, objectUrl });
+      }
+    } catch (err: any) {
+      setFileError(err?.message ?? "Gagal memuat preview berkas");
+    } finally {
+      setPreviewingFileId(null);
+    }
+  };
+
+  const addSelectedFiles = (incomingList: FileList | null) => {
+    if (!incomingList || incomingList.length === 0) return;
+    setFileError(null);
+    const next = [...selectedFiles];
+    for (const f of Array.from(incomingList)) {
+      if (next.length >= MAX_SEMINAR_FILES) {
+        setFileError(`Maksimal ${MAX_SEMINAR_FILES} berkas per pendaftaran seminar.`);
+        break;
+      }
+      const dup = next.some((x) => x.name === f.name && x.size === f.size);
+      if (!dup) next.push(f);
+    }
+    setSelectedFiles(next);
+  };
 
   // Mutation Assign Penguji & Jadwal Seminar
   const assignSeminar = useMutation({
@@ -233,7 +470,11 @@ export function SeminarPage() {
       presentationNotes: "",
     },
     onSubmit: async ({ value }) => {
-      await submitSeminar.mutateAsync(value);
+      if (!value.proposalDocumentUrl.trim() && selectedFiles.length === 0) {
+        setFileError("Unggah minimal 1 berkas proposal/lampiran atau isi tautan dokumen.");
+        return;
+      }
+      await submitSeminar.mutateAsync({ ...value, files: selectedFiles });
     },
   });
 
@@ -256,7 +497,7 @@ export function SeminarPage() {
   });
 
   return (
-    <div className="flex flex-col gap-6 max-w-6xl">
+    <div className="flex flex-col gap-5 sm:gap-6 w-full max-w-6xl mx-auto">
       <div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-2 py-0.5 rounded bg-primary/10 text-primary">
@@ -321,6 +562,40 @@ export function SeminarPage() {
             </CardContent>
           </Card>
 
+          {seminarTemplates.length > 0 && (
+            <Card className="border-emerald-200/80 bg-emerald-50/20">
+              <CardHeader className="p-4 pb-2">
+                <CardTitle className="text-sm sm:text-base flex items-center gap-2">
+                  <FileText size={16} className="text-emerald-600" />
+                  <span>Template &amp; Panduan Seminar</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 pt-1">
+                <div className="divide-y divide-border/70 rounded-lg border border-border bg-white">
+                  {seminarTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className="px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-medium text-foreground truncate">{tpl.title}</div>
+                        <div className="text-[11px] text-muted-foreground flex flex-wrap gap-x-2">
+                          <span className="font-mono">{tpl.file?.fileName ?? "-"}</span>
+                          {tpl.file && <span className="tabular-nums">{formatBytes(tpl.file.sizeBytes)}</span>}
+                        </div>
+                      </div>
+                      <Button asChild size="sm" variant="outline" className="h-7.5 px-2.5 text-xs shrink-0 self-start sm:self-auto">
+                        <a href={`${tpl.publicUrl}?download=1`} target="_blank" rel="noopener noreferrer">
+                          <Download size={12} className="mr-1" /> Unduh Template
+                        </a>
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {mySeminar.data ? (
             <Card className="shadow-xs border-border">
               <CardHeader className="p-4 sm:p-5 pb-2">
@@ -339,27 +614,143 @@ export function SeminarPage() {
               <CardContent className="p-4 sm:p-5 pt-2 flex flex-col gap-4">
                 <ScheduleAndTeamCard sem={mySeminar.data} />
 
-                <div className="rounded-lg border border-border p-3.5 bg-muted/10 space-y-2">
-                  <div>
-                    <span className="text-xs text-muted-foreground block">Tautan Dokumen Proposal Thesis:</span>
-                    {(() => {
-                      const safeUrl = safeExternalUrl(mySeminar.data.proposalDocumentUrl);
-                      return safeUrl ? (
-                        <a
-                          href={safeUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs sm:text-sm font-semibold text-primary hover:underline flex items-center gap-1.5 mt-0.5 break-all"
-                        >
-                          <ExternalLink size={14} className="shrink-0" /> {safeUrl}
-                        </a>
-                      ) : (
-                        <span className="text-xs text-destructive font-medium mt-0.5 block">
-                          Tautan ditolak (skema URL tidak aman)
-                        </span>
-                      );
-                    })()}
+                <div className="rounded-lg border border-border p-3.5 bg-muted/10 space-y-3">
+                  {mySeminar.data.proposalDocumentUrl && (
+                    <div>
+                      <span className="text-xs text-muted-foreground block">Tautan Dokumen Proposal Thesis:</span>
+                      {(() => {
+                        const safeUrl = safeExternalUrl(mySeminar.data.proposalDocumentUrl);
+                        return safeUrl ? (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs sm:text-sm font-semibold text-primary hover:underline flex items-center gap-1.5 mt-0.5 break-all"
+                          >
+                            <ExternalLink size={14} className="shrink-0" /> {safeUrl}
+                          </a>
+                        ) : (
+                          <span className="text-xs text-destructive font-medium mt-0.5 block">
+                            Tautan ditolak (skema URL tidak aman)
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {/* Daftar Multi-File Lampiran Seminar (Mahasiswa) */}
+                  <div className={mySeminar.data.proposalDocumentUrl ? "pt-2 border-t border-border/70" : ""}>
+                    <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                      <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <Paperclip size={13} className="text-primary" />
+                        Berkas Dokumen Seminar ({mySeminar.data.documents?.length ?? 0}/{MAX_SEMINAR_FILES})
+                      </span>
+                      {mySeminar.data.status !== "SELESAI" &&
+                        (mySeminar.data.documents?.length ?? 0) < MAX_SEMINAR_FILES && (
+                          <div>
+                            <input
+                              ref={appendFileInputRef}
+                              type="file"
+                              multiple
+                              accept=".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.txt,.zip"
+                              className="hidden"
+                              onChange={(e) => {
+                                const list = Array.from(e.target.files ?? []);
+                                if (list.length > 0 && mySeminar.data) {
+                                  uploadExtraFiles.mutate({ seminarId: mySeminar.data.id, files: list });
+                                }
+                              }}
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs"
+                              disabled={uploadExtraFiles.isPending}
+                              onClick={() => appendFileInputRef.current?.click()}
+                            >
+                              <Upload size={12} className="mr-1.5" />
+                              {uploadExtraFiles.isPending ? "Mengunggah…" : "+ Tambah Berkas"}
+                            </Button>
+                          </div>
+                        )}
+                    </div>
+
+                    {fileError && (
+                      <div className="mb-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                        {fileError}
+                      </div>
+                    )}
+
+                    {(!mySeminar.data.documents || mySeminar.data.documents.length === 0) ? (
+                      <p className="text-xs text-muted-foreground">Belum ada berkas terunggah.</p>
+                    ) : (
+                      <div className="divide-y divide-border/70 rounded-lg border border-border bg-white">
+                        {mySeminar.data.documents.map((doc: SeminarFileItem) => {
+                          const pKind = getSeminarPreviewKind(doc.mimeType, doc.fileName);
+                          return (
+                            <div
+                              key={doc.id}
+                              className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <FileText size={15} className="text-primary shrink-0" />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-foreground truncate">{doc.fileName}</div>
+                                  <div className="text-[11px] text-muted-foreground">
+                                    {formatBytes(doc.sizeBytes)} · {fmtDateTime(doc.uploadedAt)}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {pKind && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    className="h-7 px-2.5 text-xs"
+                                    disabled={previewingFileId === doc.id}
+                                    onClick={() => mySeminar.data && handlePreviewSeminarFile(mySeminar.data.id, doc)}
+                                  >
+                                    <Eye size={12} className="mr-1" />
+                                    {previewingFileId === doc.id ? "Memuat…" : "Preview"}
+                                  </Button>
+                                )}
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 px-2.5 text-xs"
+                                  disabled={downloadingFileId === doc.id}
+                                  onClick={() => mySeminar.data && handleDownloadSeminarFile(mySeminar.data.id, doc)}
+                                >
+                                  <Download size={12} className="mr-1" />
+                                  Unduh
+                                </Button>
+                                {mySeminar.data?.status !== "SELESAI" && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="destructive"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={deleteSeminarFile.isPending}
+                                    onClick={() => {
+                                      if (mySeminar.data && confirm(`Hapus berkas "${doc.fileName}"?`)) {
+                                        deleteSeminarFile.mutate({ seminarId: mySeminar.data.id, fileId: doc.id });
+                                      }
+                                    }}
+                                  >
+                                    <Trash2 size={12} />
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
+
                   {mySeminar.data.presentationNotes && (
                     <div className="pt-2 border-t border-border/70">
                       <span className="text-xs text-muted-foreground block">Catatan Tambahan:</span>
@@ -447,22 +838,100 @@ export function SeminarPage() {
                       submissionForm.handleSubmit();
                     }}
                   >
+                    {/* Unggah Multi-File Dokumen Seminar */}
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <Label className="text-xs sm:text-sm">
+                          Unggah Berkas Proposal & Lampiran (Multi-File)
+                        </Label>
+                        <span className="text-[11px] text-muted-foreground">
+                          {selectedFiles.length}/{MAX_SEMINAR_FILES} berkas
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mb-2">
+                        Pilih satu atau beberapa berkas sekaligus (Proposal PDF, Slide PPTX, Lampiran DOCX/XLSX/Gambar, maks. 25 MB per berkas).
+                      </p>
+
+                      <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3.5">
+                        <input
+                          ref={submitFileInputRef}
+                          type="file"
+                          multiple
+                          accept=".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.txt,.zip"
+                          className="hidden"
+                          onChange={(e) => {
+                            addSelectedFiles(e.target.files);
+                            e.target.value = "";
+                          }}
+                        />
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="text-xs text-muted-foreground">
+                            {selectedFiles.length === 0
+                              ? "Belum ada berkas dipilih."
+                              : `${selectedFiles.length} berkas siap diunggah bersama pendaftaran.`}
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="text-xs self-start sm:self-auto"
+                            disabled={selectedFiles.length >= MAX_SEMINAR_FILES}
+                            onClick={() => submitFileInputRef.current?.click()}
+                          >
+                            <Upload size={14} className="mr-1.5" />
+                            {selectedFiles.length === 0 ? "Pilih Berkas (Multi-File)" : "+ Tambah Berkas Lagi"}
+                          </Button>
+                        </div>
+
+                        {selectedFiles.length > 0 && (
+                          <ul className="mt-3 divide-y divide-border/70 rounded-md border border-border bg-white">
+                            {selectedFiles.map((f, idx) => (
+                              <li
+                                key={`${f.name}-${f.size}-${idx}`}
+                                className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <FileText size={14} className="text-primary shrink-0" />
+                                  <span className="font-medium text-foreground truncate">{f.name}</span>
+                                  <span className="text-[11px] text-muted-foreground shrink-0">
+                                    ({formatBytes(f.size)})
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))}
+                                  className="text-muted-foreground hover:text-destructive p-1 rounded cursor-pointer shrink-0"
+                                  aria-label={`Hapus ${f.name}`}
+                                >
+                                  <X size={14} />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+
                     <submissionForm.Field name="proposalDocumentUrl">
                       {(f) => (
                         <div>
-                          <Label className="text-xs sm:text-sm">Tautan Dokumen Proposal Thesis (URL / Link Cloud)</Label>
+                          <Label className="text-xs sm:text-sm">
+                            Tautan Dokumen Proposal Thesis {selectedFiles.length > 0 ? "(Opsional)" : "(URL / Link Cloud)"}
+                          </Label>
                           <p className="text-[11px] text-muted-foreground mb-1">
-                            Masukkan link Google Docs, Google Drive, atau tautan dokumen proposal thesis lengkap Anda.
+                            Opsional jika Anda sudah mengunggah berkas di atas, atau masukkan link Google Drive / Docs.
                           </p>
                           <Input
                             placeholder="mis. https://drive.google.com/file/d/proposal-thesis-andi/view"
                             value={f.state.value}
                             onChange={(e) => f.handleChange(e.target.value)}
-                            required
+                            required={selectedFiles.length === 0}
                           />
                         </div>
                       )}
                     </submissionForm.Field>
+
+                    {fileError && <p className="text-xs text-destructive">{fileError}</p>}
 
                     <submissionForm.Field name="presentationNotes">
                       {(f) => (
@@ -578,25 +1047,87 @@ export function SeminarPage() {
 
                     <ScheduleAndTeamCard sem={selectedSeminar} />
 
-                    <div className="rounded-lg border border-border p-3 bg-muted/20">
-                      <span className="text-xs text-muted-foreground block font-medium">Tautan Dokumen Proposal:</span>
-                      {(() => {
-                        const safeUrl = safeExternalUrl(selectedSeminar.proposalDocumentUrl);
-                        return safeUrl ? (
-                          <a
-                            href={safeUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs sm:text-sm font-bold text-primary hover:underline flex items-center gap-1.5 mt-1 break-all"
-                          >
-                            <ExternalLink size={15} className="shrink-0" /> {safeUrl}
-                          </a>
+                    <div className="rounded-lg border border-border p-3 bg-muted/20 space-y-2.5">
+                      {selectedSeminar.proposalDocumentUrl && (
+                        <div>
+                          <span className="text-xs text-muted-foreground block font-medium">Tautan Dokumen Proposal:</span>
+                          {(() => {
+                            const safeUrl = safeExternalUrl(selectedSeminar.proposalDocumentUrl);
+                            return safeUrl ? (
+                              <a
+                                href={safeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs sm:text-sm font-bold text-primary hover:underline flex items-center gap-1.5 mt-1 break-all"
+                              >
+                                <ExternalLink size={15} className="shrink-0" /> {safeUrl}
+                              </a>
+                            ) : (
+                              <span className="text-xs text-destructive font-medium mt-1 block">
+                                Tautan ditolak (skema URL tidak aman)
+                              </span>
+                            );
+                          })()}
+                        </div>
+                      )}
+
+                      <div className={selectedSeminar.proposalDocumentUrl ? "pt-2 border-t border-border/70" : ""}>
+                        <span className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-2">
+                          <Paperclip size={13} className="text-primary" />
+                          Berkas Lampiran Seminar ({selectedSeminar.documents?.length ?? 0})
+                        </span>
+                        {(!selectedSeminar.documents || selectedSeminar.documents.length === 0) ? (
+                          <p className="text-xs text-muted-foreground">Tidak ada berkas yang diunggah.</p>
                         ) : (
-                          <span className="text-xs text-destructive font-medium mt-1 block">
-                            Tautan ditolak (skema URL tidak aman)
-                          </span>
-                        );
-                      })()}
+                          <div className="divide-y divide-border/70 rounded-lg border border-border bg-white">
+                            {selectedSeminar.documents.map((doc: SeminarFileItem) => {
+                              const pKind = getSeminarPreviewKind(doc.mimeType, doc.fileName);
+                              return (
+                                <div
+                                  key={doc.id}
+                                  className="px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <FileText size={14} className="text-primary shrink-0" />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-medium text-foreground truncate">{doc.fileName}</div>
+                                      <div className="text-[11px] text-muted-foreground">
+                                        {formatBytes(doc.sizeBytes)} · {fmtDateTime(doc.uploadedAt)}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {pKind && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="secondary"
+                                        className="h-7 px-2.5 text-xs"
+                                        disabled={previewingFileId === doc.id}
+                                        onClick={() => handlePreviewSeminarFile(selectedSeminar.id, doc)}
+                                      >
+                                        <Eye size={12} className="mr-1" />
+                                        {previewingFileId === doc.id ? "Memuat…" : "Preview"}
+                                      </Button>
+                                    )}
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-7 px-2.5 text-xs"
+                                      disabled={downloadingFileId === doc.id}
+                                      onClick={() => handleDownloadSeminarFile(selectedSeminar.id, doc)}
+                                    >
+                                      <Download size={12} className="mr-1" />
+                                      Unduh
+                                    </Button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {selectedSeminar.evaluations?.length > 0 && (
@@ -877,6 +1408,63 @@ export function SeminarPage() {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* Modal Preview Berkas Lampiran Seminar */}
+      {previewState && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-6"
+          onClick={closePreview}
+        >
+          <div
+            className="flex flex-col w-full max-w-5xl max-h-[90vh] rounded-lg bg-white shadow-xl border border-border overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+              <div className="min-w-0">
+                <div className="font-semibold text-sm sm:text-base truncate">{previewState.file.fileName}</div>
+                <div className="text-xs text-muted-foreground truncate">
+                  {formatBytes(previewState.file.sizeBytes)}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={downloadingFileId === previewState.file.id}
+                  onClick={() => handleDownloadSeminarFile(previewState.seminarId, previewState.file)}
+                >
+                  <Download size={14} className="mr-1.5" />
+                  Unduh
+                </Button>
+                <Button size="icon" variant="ghost" onClick={closePreview} aria-label="Tutup preview">
+                  <X size={18} />
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto bg-muted/30 p-3 sm:p-4 flex items-center justify-center">
+              {previewState.kind === "pdf" && previewState.objectUrl && (
+                <iframe
+                  src={previewState.objectUrl}
+                  title={previewState.file.fileName}
+                  className="w-full h-[75vh] rounded border border-border bg-white"
+                />
+              )}
+              {previewState.kind === "image" && previewState.objectUrl && (
+                <img
+                  src={previewState.objectUrl}
+                  alt={previewState.file.fileName}
+                  className="max-w-full max-h-[75vh] object-contain rounded shadow-xs"
+                />
+              )}
+              {previewState.kind === "text" && (
+                <pre className="w-full max-h-[75vh] overflow-auto rounded border border-border bg-white p-4 text-xs font-mono whitespace-pre-wrap break-words self-start">
+                  {previewState.textContent ?? ""}
+                </pre>
+              )}
+            </div>
           </div>
         </div>
       )}

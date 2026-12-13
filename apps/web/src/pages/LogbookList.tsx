@@ -78,7 +78,7 @@ export function LogbookListPage() {
   });
 
   return (
-    <div className="flex flex-col gap-4 sm:gap-5 max-w-6xl">
+    <div className="flex flex-col gap-5 sm:gap-6 w-full max-w-6xl mx-auto">
       {/* Header Responsif: Flex-col di HP, Row di Tablet/Desktop */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -102,13 +102,13 @@ export function LogbookListPage() {
       <Card className="overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[700px] text-xs sm:text-sm">
-            <thead className="border-b border-border bg-muted/40 text-left">
+            <thead className="border-b border-border bg-muted/60 text-left text-xs uppercase tracking-wider">
               {table.getHeaderGroups().map((g) => (
                 <tr key={g.id}>
                   {g.headers.map((hd) => (
                     <th
                       key={hd.id}
-                      className="cursor-pointer select-none px-3.5 py-2.5 font-semibold text-foreground hover:bg-muted/60 transition-colors"
+                      className="cursor-pointer select-none px-4 py-3 font-semibold text-muted-foreground hover:text-foreground transition-colors"
                       onClick={hd.column.getToggleSortingHandler()}
                     >
                       {flexRender(hd.column.columnDef.header, hd.getContext())}

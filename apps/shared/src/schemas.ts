@@ -81,9 +81,9 @@ export const seminarSubmissionSchema = z.object({
   proposalDocumentUrl: z
     .string()
     .trim()
-    .min(8, "Tautan dokumen proposal thesis wajib diisi")
     .max(2000, "Tautan dokumen terlalu panjang")
-    .refine(isSafeHttpUrl, {
+    .default("")
+    .refine((v) => v === "" || isSafeHttpUrl(v), {
       message: "Tautan dokumen wajib berupa URL http:// atau https:// yang valid",
     }),
   presentationNotes: z.string().max(3000, "Catatan maksimal 3000 karakter").default(""),

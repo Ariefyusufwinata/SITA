@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { apiFetch, auth, type SessionProfile } from "@/lib/api";
-import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@/components/ui";
+import { Button, Card, CardContent, Input, Label } from "@/components/ui";
 
 function postLoginPath(user: SessionProfile): string {
   return user.authenticatorEnabled === false || user.totpEnabled ? "/" : "/2fa";
@@ -10,6 +11,7 @@ function postLoginPath(user: SessionProfile): string {
 export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
 
   useEffect(() => {
@@ -95,27 +97,31 @@ export function LoginPage() {
 
   if (checkingSession) {
     return (
-      <div className="min-h-screen flex items-center justify-center px-3 text-center text-sm text-muted-foreground">
+      <div className="min-h-screen bg-background flex items-center justify-center px-3 text-center text-sm text-muted-foreground">
         Memeriksa sesi login…
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-xl px-3 pb-8 sm:px-6">
-      <div className="min-h-screen flex flex-col justify-center py-8">
-        <div className="mb-6 flex flex-col items-center text-center">
-          <img src="/logo-icon.jpg" alt="Logo SITA" className="h-16 sm:h-24 w-auto max-w-full object-contain mb-3" />
-          <h1 className="text-xl sm:text-2xl font-bold text-primary tracking-tight">Sistem Integrasi Tracking Akademik</h1>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Magister Cybersecurity & Digital Forensics</p>
+    <div className="min-h-screen bg-background px-4 py-8 flex flex-col items-center justify-center">
+      <div className="w-full max-w-sm flex flex-col gap-5">
+        <div className="flex flex-col items-center text-center">
+          <img
+            src="/logo-icon.jpg"
+            alt="Logo SITA"
+            className="h-20 w-auto object-contain mb-3 mix-blend-multiply"
+          />
+          <h1 className="text-lg font-bold text-foreground tracking-tight">
+            Sistem Integrasi Tracking Akademik
+          </h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Magister Cybersecurity &amp; Forensics
+          </p>
         </div>
 
-        {/* Login Form dengan Username & Password */}
         <Card className="shadow-xs">
-          <CardHeader className="p-4 sm:p-5 pb-2">
-            <CardTitle className="text-base sm:text-lg">Login Akun</CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 sm:p-5 pt-2">
+          <CardContent className="p-5 sm:p-6">
             <form
               className="flex flex-col gap-3.5"
               onSubmit={(e) => {
@@ -124,8 +130,10 @@ export function LoginPage() {
               }}
             >
               <div>
-                <Label className="text-xs sm:text-sm">Username / NIM / NIP</Label>
+                <Label className="text-xs font-medium text-muted-foreground">Username / NIM / NIP</Label>
                 <Input
+                  className="mt-1"
+                  placeholder="Username, NIM, atau email"
                   autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9@._-]/g, ""))}
@@ -134,55 +142,66 @@ export function LoginPage() {
               </div>
 
               <div>
-                <Label className="text-xs sm:text-sm">Password</Label>
-                <Input
-                  type="password"
-                  autoComplete="current-password"
-                  className="mt-1"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
+                <Label className="text-xs font-medium text-muted-foreground">Password</Label>
+                <div className="relative mt-1">
+                  <Input
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    className="pr-10"
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-1 rounded cursor-pointer"
+                    aria-label={showPassword ? "Sembunyikan password" : "Tampilkan password"}
+                    tabIndex={-1}
+                  >
+                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
               </div>
 
-              <Button type="submit" className="w-full mt-2" disabled={credentialLogin.isPending || devLogin.isPending}>
+              <Button
+                type="submit"
+                className="w-full mt-1 h-9"
+                disabled={credentialLogin.isPending || devLogin.isPending}
+              >
                 {credentialLogin.isPending ? "Memproses…" : "Masuk"}
               </Button>
             </form>
 
-            {credentialLogin.error && (
-              <p className="mt-3 text-xs sm:text-sm text-destructive">{credentialLogin.error.message}</p>
-            )}
-            {devLogin.error && (
-              <p className="mt-3 text-xs sm:text-sm text-destructive">{devLogin.error.message}</p>
+            {(credentialLogin.error || devLogin.error) && (
+              <p className="mt-3 text-xs text-destructive text-center font-medium">
+                {credentialLogin.error?.message || devLogin.error?.message}
+              </p>
             )}
           </CardContent>
         </Card>
-      </div>
 
-      {/* Quick Role Switcher hanya ditampilkan saat ENABLE_DEV_AUTH=true di environment development */}
-      {devAuthEnabled && (
-        <div className="flex flex-col gap-6 pt-6 pb-8">
-          <Card className="shadow-xs border-amber-200">
-            <CardHeader className="p-4 sm:p-5 pb-2">
-              <CardTitle className="text-base sm:text-lg">Quick Role Switcher (Dev Mode)</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3 p-4 sm:p-5 pt-2">
-              {users.isLoading && <p className="text-xs sm:text-sm text-muted-foreground">Memuat akun…</p>}
-              {users.error && <p className="text-xs sm:text-sm text-destructive">Gagal memuat akun.</p>}
+        {/* Quick Role Switcher hanya ditampilkan saat ENABLE_DEV_AUTH=true di environment development */}
+        {devAuthEnabled && (
+          <Card className="border-amber-200 shadow-xs">
+            <CardContent className="flex flex-col gap-2.5 p-4">
+              <div className="text-xs font-semibold text-foreground">Quick Role Switcher (Dev)</div>
+              {users.isLoading && <p className="text-xs text-muted-foreground">Memuat akun…</p>}
+              {users.error && <p className="text-xs text-destructive">Gagal memuat akun.</p>}
               {users.data?.map((u) => (
-                <div key={u.id} className="rounded-lg border border-border p-3 bg-muted/20">
-                  <div className="text-sm font-semibold text-foreground">{u.name}</div>
-                  <div className="text-xs text-muted-foreground mt-0.5">
-                    Username: <span className="font-mono text-primary font-semibold">{u.username}</span>
+                <div key={u.id} className="rounded-lg border border-border p-2.5 bg-muted/30">
+                  <div className="text-xs font-semibold text-foreground">{u.name}</div>
+                  <div className="text-[11px] text-muted-foreground mt-0.5">
+                    <span className="font-mono text-primary font-semibold">{u.username}</span>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 sm:gap-2 mt-2">
+                  <div className="flex flex-wrap gap-1 mt-1.5">
                     {u.roles.map((r) => (
                       <Button
                         key={r.code}
                         size="sm"
                         variant="outline"
-                        className="text-xs h-7.5 px-2.5"
+                        className="text-[11px] h-6.5 px-2"
                         disabled={devLogin.isPending || credentialLogin.isPending}
                         onClick={() => devLogin.mutate({ userId: u.id, role: r.code })}
                       >
@@ -194,8 +213,8 @@ export function LoginPage() {
               ))}
             </CardContent>
           </Card>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

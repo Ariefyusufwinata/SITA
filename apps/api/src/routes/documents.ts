@@ -23,111 +23,12 @@ import {
   listSftpGoDir,
   uploadToSftpGo,
 } from "../services/sftpgo";
-
-const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
-
-const INLINE_SAFE_MIMES = new Set([
-  "application/pdf",
-  "image/png",
-  "image/jpeg",
-  "text/plain; charset=utf-8",
-]);
-
-function startsWithBytes(buf: Uint8Array, sig: number[]): boolean {
-  if (buf.length < sig.length) return false;
-  for (let i = 0; i < sig.length; i++) {
-    if (buf[i] !== sig[i]) return false;
-  }
-  return true;
-}
-
-function bufferContainsAscii(buf: Uint8Array, needle: string): boolean {
-  return Buffer.from(buf).includes(Buffer.from(needle, "utf8"));
-}
-
-/**
- * Validasi ketat ekstensi berkas + inspeksi tanda tangan biner (magic bytes).
- * Menolak berkas aktif (.html, .svg, .js, executable) maupun ekstensi yang dipalsukan.
- */
-function verifyUploadedFile(fileName: string, buf: Uint8Array): { ok: true; mimeType: string } | { ok: false; error: string } {
-  const lower = fileName.trim().toLowerCase();
-  const dotIdx = lower.lastIndexOf(".");
-  if (dotIdx <= 0 || dotIdx === lower.length - 1) {
-    return { ok: false, error: "Nama berkas wajib memiliki ekstensi yang valid (.pdf, .docx, .pptx, .xlsx, .png, .jpg, .txt)" };
-  }
-  const ext = lower.slice(dotIdx + 1);
-
-  if (ext === "pdf") {
-    // %PDF-
-    if (!startsWithBytes(buf, [0x25, 0x50, 0x44, 0x46, 0x2d])) {
-      return { ok: false, error: "Isi biner berkas tidak sesuai dengan format PDF (magic bytes tidak cocok)" };
-    }
-    return { ok: true, mimeType: "application/pdf" };
-  }
-
-  if (ext === "png") {
-    if (!startsWithBytes(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
-      return { ok: false, error: "Isi biner berkas tidak sesuai dengan format PNG" };
-    }
-    return { ok: true, mimeType: "image/png" };
-  }
-
-  if (ext === "jpg" || ext === "jpeg") {
-    if (!startsWithBytes(buf, [0xff, 0xd8, 0xff])) {
-      return { ok: false, error: "Isi biner berkas tidak sesuai dengan format JPEG" };
-    }
-    return { ok: true, mimeType: "image/jpeg" };
-  }
-
-  if (ext === "docx" || ext === "pptx" || ext === "xlsx") {
-    // PK\x03\x04 (OOXML ZIP container) + verifikasi struktur direktori internal OOXML
-    if (!startsWithBytes(buf, [0x50, 0x4b, 0x03, 0x04]) || !bufferContainsAscii(buf, "[Content_Types].xml")) {
-      return { ok: false, error: `Isi biner berkas tidak sesuai dengan dokumen Office (.${ext}) yang valid` };
-    }
-    if (ext === "docx" && !bufferContainsAscii(buf, "word/")) {
-      return { ok: false, error: "Struktur internal berkas bukan dokumen Word (.docx) yang valid" };
-    }
-    if (ext === "pptx" && !bufferContainsAscii(buf, "ppt/")) {
-      return { ok: false, error: "Struktur internal berkas bukan dokumen PowerPoint (.pptx) yang valid" };
-    }
-    if (ext === "xlsx" && !bufferContainsAscii(buf, "xl/")) {
-      return { ok: false, error: "Struktur internal berkas bukan dokumen Excel (.xlsx) yang valid" };
-    }
-    const mimeMap: Record<string, string> = {
-      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-      xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    };
-    return { ok: true, mimeType: mimeMap[ext]! };
-  }
-
-  if (ext === "txt") {
-    for (let i = 0; i < Math.min(buf.length, 8192); i++) {
-      if (buf[i] === 0x00) {
-        return { ok: false, error: "Berkas teks (.txt) tidak boleh mengandung data biner" };
-      }
-    }
-    const head = Buffer.from(buf.subarray(0, 2048)).toString("utf8").trimStart().toLowerCase();
-    if (
-      head.startsWith("<!doctype html") ||
-      head.startsWith("<html") ||
-      head.startsWith("<script") ||
-      head.startsWith("<svg")
-    ) {
-      return { ok: false, error: "Konten HTML/SVG/Script aktif tidak diizinkan pada berkas teks" };
-    }
-    return { ok: true, mimeType: "text/plain; charset=utf-8" };
-  }
-
-  return {
-    ok: false,
-    error: `Tipe berkas .${ext} tidak diizinkan. Gunakan format: PDF, DOCX, PPTX, XLSX, PNG, JPG, atau TXT.`,
-  };
-}
-
-function sanitizeFileName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/_+/g, "_").slice(0, 120) || "file";
-}
+import {
+  INLINE_SAFE_MIMES,
+  MAX_FILE_SIZE_BYTES,
+  sanitizeFileName,
+  verifyUploadedFile,
+} from "../services/fileValidation";
 
 function sanitizeCategory(cat: string): string {
   const clean = cat.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "_").slice(0, 60);
@@ -136,8 +37,9 @@ function sanitizeCategory(cat: string): string {
 
 async function canViewDocument(
   user: SessionUser,
-  doc: { ownerUserId: string; thesisId: string | null }
+  doc: { ownerUserId: string; thesisId: string | null; isPublic?: boolean }
 ): Promise<boolean> {
+  if (doc.isPublic) return true;
   if (doc.ownerUserId === user.sub) return true;
   if (isStaffRole(user.role)) return true;
   if (doc.thesisId) {
@@ -147,9 +49,91 @@ async function canViewDocument(
 }
 
 export const documentRoutes = new Hono<Env>()
-  .use(authenticate)
+  // 0. Daftar dokumen publik (Template & Panduan resmi, bisa difilter ?category=...)
+  .get("/public", async (c) => {
+    const category = c.req.query("category");
+    const rows = await db.query.documents.findMany({
+      where: and(
+        eq(s.documents.isPublic, true),
+        category ? eq(s.documents.category, sanitizeCategory(category)) : undefined
+      ),
+      orderBy: desc(s.documents.createdAt),
+      with: {
+        versions: {
+          orderBy: desc(s.documentVersions.uploadedAt),
+        },
+      },
+    });
 
-  // 1. Daftar dokumen (deny-by-default berdasarkan peran)
+    return c.json(
+      rows.map((doc) => {
+        const latest = doc.versions[0] ?? null;
+        return {
+          id: doc.id,
+          title: doc.title,
+          category: doc.category,
+          isPublic: true,
+          publicUrl: `/api/documents/public/${doc.id}`,
+          createdAt: doc.createdAt.toISOString(),
+          file: latest
+            ? {
+                id: latest.id,
+                fileName: latest.fileName,
+                mimeType: latest.mimeType,
+                sizeBytes: latest.sizeBytes,
+                uploadedAt: latest.uploadedAt.toISOString(),
+              }
+            : null,
+        };
+      })
+    );
+  })
+
+  // 0b. Akses berkas publik langsung tanpa login (khusus berkas yang ditandai isPublic = true)
+  .get("/public/:id", async (c) => {
+    if (!isSftpGoConfigured()) {
+      return c.json({ error: "Storage SFTPGo belum dikonfigurasi di environment server" }, 503);
+    }
+
+    const docId = c.req.param("id");
+    const forceDownload = c.req.query("download") === "1";
+
+    const doc = await db.query.documents.findFirst({
+      where: and(eq(s.documents.id, docId), eq(s.documents.isPublic, true)),
+      with: { versions: { orderBy: desc(s.documentVersions.versionNo) } },
+    });
+    if (!doc || doc.versions.length === 0) {
+      return c.json({ error: "Dokumen publik tidak ditemukan" }, 404);
+    }
+
+    const targetVer = doc.versions[0]!;
+    try {
+      const file = await downloadFromSftpGo(targetVer.objectKey);
+      const verifiedMime = INLINE_SAFE_MIMES.has(targetVer.mimeType)
+        ? targetVer.mimeType
+        : targetVer.mimeType || "application/octet-stream";
+      const disposition = !forceDownload && INLINE_SAFE_MIMES.has(verifiedMime) ? "inline" : "attachment";
+
+      return new Response(file.body, {
+        status: 200,
+        headers: {
+          "Content-Type": verifiedMime,
+          "Content-Disposition": `${disposition}; filename="${sanitizeFileName(targetVer.fileName)}"`,
+          "Cache-Control": "public, max-age=300",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    } catch (err: any) {
+      if (err instanceof InvalidRemotePathError) {
+        return c.json({ error: err.message }, 400);
+      }
+      return c.json({ error: err?.message ?? "Gagal mengunduh berkas publik dari SFTPGo" }, 502);
+    }
+  })
+
+  .use("*", authenticate)
+
+  // 1. Daftar dokumen (staf melihat semua; pengguna lain melihat miliknya/bimbingannya + dokumen publik)
   .get("/", async (c) => {
     const u = c.get("user");
     const category = c.req.query("category");
@@ -159,11 +143,8 @@ export const documentRoutes = new Hono<Env>()
     if (isStaffRole(u.role)) {
       scopeWhere = undefined;
     } else if (u.role === "MAHASISWA") {
-      const st = await studentOf(u.sub);
-      const th = st && (await activeThesisOfStudent(st.id));
-      scopeWhere = th
-        ? or(eq(s.documents.ownerUserId, u.sub), eq(s.documents.thesisId, th.id))
-        : eq(s.documents.ownerUserId, u.sub);
+      // Mahasiswa hanya melihat dokumen miliknya sendiri (template publik disajikan terpisah di /api/documents/public)
+      scopeWhere = eq(s.documents.ownerUserId, u.sub);
     } else if (u.role === "PEMBIMBING") {
       const lc = await lecturerOf(u.sub);
       const as = lc
@@ -174,8 +155,8 @@ export const documentRoutes = new Hono<Env>()
       const tIds = as.map((a) => a.thesisId);
       scopeWhere =
         tIds.length > 0
-          ? or(eq(s.documents.ownerUserId, u.sub), inArray(s.documents.thesisId, tIds))
-          : eq(s.documents.ownerUserId, u.sub);
+          ? or(eq(s.documents.isPublic, true), eq(s.documents.ownerUserId, u.sub), inArray(s.documents.thesisId, tIds))
+          : or(eq(s.documents.isPublic, true), eq(s.documents.ownerUserId, u.sub));
     } else if (u.role === "PENGUJI") {
       const lc = await lecturerOf(u.sub);
       const exRows = lc
@@ -187,8 +168,8 @@ export const documentRoutes = new Hono<Env>()
       const tIds = Array.from(new Set(exRows.map((e) => e.seminar.thesisId)));
       scopeWhere =
         tIds.length > 0
-          ? or(eq(s.documents.ownerUserId, u.sub), inArray(s.documents.thesisId, tIds))
-          : eq(s.documents.ownerUserId, u.sub);
+          ? or(eq(s.documents.isPublic, true), eq(s.documents.ownerUserId, u.sub), inArray(s.documents.thesisId, tIds))
+          : or(eq(s.documents.isPublic, true), eq(s.documents.ownerUserId, u.sub));
     }
 
     const rows = await db.query.documents.findMany({
@@ -219,6 +200,8 @@ export const documentRoutes = new Hono<Env>()
           thesisTitle: doc.thesis?.title ?? null,
           ownerUserId: doc.ownerUserId,
           ownerName: doc.owner?.name ?? "-",
+          isPublic: doc.isPublic,
+          publicUrl: doc.isPublic ? `/api/documents/public/${doc.id}` : null,
           createdAt: doc.createdAt.toISOString(),
           file: latest
             ? {
@@ -282,7 +265,17 @@ export const documentRoutes = new Hono<Env>()
     }
 
     const category = sanitizeCategory(typeof form["category"] === "string" ? form["category"] : "UMUM");
+    if (category === "TEMPLATE" && !isStaffRole(u.role)) {
+      await audit(u.sub, "DOCUMENT_TEMPLATE_DENIED", "document", rawFile.name, {}, ip, "FAILURE");
+      return c.json({ error: "Hanya Admin Prodi, Koordinator, Kepala Prodi, atau Admin TI yang dapat mengunggah kategori Template & Panduan" }, 403);
+    }
     const rawTitle = typeof form["title"] === "string" ? form["title"].trim().slice(0, 200) : "";
+    const requestedPublic = form["isPublic"] === "true" || form["isPublic"] === "1";
+    if (requestedPublic && !isStaffRole(u.role)) {
+      await audit(u.sub, "DOCUMENT_PUBLIC_DENIED", "document", rawFile.name, {}, ip, "FAILURE");
+      return c.json({ error: "Hanya Admin Prodi, Koordinator, Kepala Prodi, atau Admin TI yang dapat mempublikasikan dokumen" }, 403);
+    }
+    const isPublic = requestedPublic && isStaffRole(u.role);
     let thesisId: string | null =
       typeof form["thesisId"] === "string" && form["thesisId"].trim() ? form["thesisId"].trim() : null;
 
@@ -320,6 +313,7 @@ export const documentRoutes = new Hono<Env>()
         thesisId,
         category,
         title: rawTitle || safeName,
+        isPublic,
       })
       .returning();
 
@@ -357,6 +351,8 @@ export const documentRoutes = new Hono<Env>()
         id: created.id,
         title: created.title,
         category,
+        isPublic: created.isPublic,
+        publicUrl: created.isPublic ? `/api/documents/public/${created.id}` : null,
         file: {
           id: savedFile.id,
           fileName: savedFile.fileName,
@@ -428,7 +424,37 @@ export const documentRoutes = new Hono<Env>()
     }
   })
 
-  // 5. Hapus dokumen beserta seluruh versinya di SFTPGo (pemilik atau ADMIN_TI)
+  // 5. Ubah visibilitas dokumen (Publik / Privat) — khusus staf pengelola prodi & Admin TI
+  .patch(
+    "/:id/visibility",
+    requireRole("ADMIN_PRODI", "KEPALA_PRODI", "KOORDINATOR", "ADMIN_TI"),
+    async (c) => {
+      const ip = clientIp(c);
+      const u = c.get("user");
+      const docId = c.req.param("id");
+      const body = await c.req.json().catch(() => ({}));
+      const isPublic = Boolean(body?.isPublic);
+
+      const doc = await db.query.documents.findFirst({ where: eq(s.documents.id, docId) });
+      if (!doc) return c.json({ error: "Dokumen tidak ditemukan" }, 404);
+
+      const [updated] = await db
+        .update(s.documents)
+        .set({ isPublic })
+        .where(eq(s.documents.id, docId))
+        .returning();
+
+      await audit(u.sub, "DOCUMENT_VISIBILITY_CHANGE", "document", docId, { isPublic }, ip);
+      return c.json({
+        ok: true,
+        id: updated!.id,
+        isPublic: updated!.isPublic,
+        publicUrl: updated!.isPublic ? `/api/documents/public/${updated!.id}` : null,
+      });
+    }
+  )
+
+  // 6. Hapus dokumen beserta seluruh versinya di SFTPGo (pemilik atau ADMIN_TI)
   .delete("/:id", async (c) => {
     const ip = clientIp(c);
     const u = c.get("user");

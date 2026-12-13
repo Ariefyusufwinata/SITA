@@ -6,7 +6,7 @@ import { lecturers, users } from "./identity";
 export const seminars = pgTable("seminars", {
   id: pk(),
   thesisId: uuid("thesis_id").notNull().references(() => thesisProjects.id, { onDelete: "cascade" }),
-  proposalDocumentUrl: text("proposal_document_url").notNull(),
+  proposalDocumentUrl: text("proposal_document_url").notNull().default(""),
   presentationNotes: text("presentation_notes"),
   status: varchar("status", { length: 50 }).notNull().default("MENUNGGU_PENUGASAN"),
   outcome: varchar("outcome", { length: 50 }),
@@ -16,6 +16,19 @@ export const seminars = pgTable("seminars", {
   assignedAt: ts("assigned_at"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const seminarDocuments = pgTable("seminar_documents", {
+  id: pk(),
+  seminarId: uuid("seminar_id").notNull().references(() => seminars.id, { onDelete: "cascade" }),
+  fileName: text("file_name").notNull(),
+  mimeType: varchar("mime_type", { length: 150 }).notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  sha256Checksum: varchar("sha256_checksum", { length: 64 }).notNull(),
+  storageType: varchar("storage_type", { length: 20 }).notNull().default("LOCAL"),
+  objectKey: text("object_key").notNull(),
+  uploadedBy: uuid("uploaded_by").notNull().references(() => users.id),
+  uploadedAt: ts("uploaded_at").notNull().defaultNow(),
 });
 
 export const seminarExaminers = pgTable("seminar_examiners", {

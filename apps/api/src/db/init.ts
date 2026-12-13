@@ -66,6 +66,24 @@ async function ensureSeminarSchema() {
     );
   `);
   await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS seminar_documents (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      seminar_id uuid NOT NULL REFERENCES seminars(id) ON DELETE CASCADE,
+      file_name text NOT NULL,
+      mime_type varchar(150) NOT NULL,
+      size_bytes integer NOT NULL,
+      sha256_checksum varchar(64) NOT NULL,
+      storage_type varchar(20) NOT NULL DEFAULT 'LOCAL',
+      object_key text NOT NULL,
+      uploaded_by uuid NOT NULL REFERENCES users(id),
+      uploaded_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+  await db.execute(sql`
+    ALTER TABLE IF EXISTS documents
+      ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false;
+  `);
+  await db.execute(sql`
     UPDATE seminars
     SET status = 'MENUNGGU_PENUGASAN'
     WHERE scheduled_at IS NULL AND status = 'MENUNGGU_PENILAIAN';

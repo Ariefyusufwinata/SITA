@@ -3,16 +3,13 @@ import { Link } from "@tanstack/react-router";
 import {
   BookOpen,
   CheckCircle2,
-  Clock,
   Compass,
   GraduationCap,
   LayoutDashboard,
   Presentation,
-  ShieldCheck,
-  User,
   UserCheck,
 } from "lucide-react";
-import { LOGBOOK_STATUS_LABELS, PROPOSAL_STAGES, ROLE_LABELS, THESIS_STAGES, THESIS_STAGE_LABELS } from "@sita/shared";
+import { LOGBOOK_STATUS_LABELS, PROPOSAL_STAGES, ROLE_LABELS, THESIS_STAGE_LABELS } from "@sita/shared";
 import { client, unwrap } from "@/lib/api";
 import { cn, fmtDate } from "@/lib/utils";
 import { Button, Card, CardContent, CardHeader, CardTitle, Progress, StatusBadge } from "@/components/ui";
@@ -32,6 +29,7 @@ export function DashboardPage() {
   const thesis = data.thesis;
   const lecturer = data.lecturer;
   const stageDist = data.stageDistribution ?? {};
+  const visibleTasks = data.tasks.slice(0, 4);
 
   // Indeks tahapan saat ini untuk mapping visual dinamis (skup proposal: 3 tahap)
   const currentStageIdx = thesis?.stage ? PROPOSAL_STAGES.indexOf(thesis.stage as any) : -1;
@@ -43,21 +41,23 @@ export function DashboardPage() {
   ];
 
   return (
-    <div className="flex flex-col gap-5 sm:gap-6 w-full max-w-[1400px] mx-auto">
-      {/* Header Dashboard Responsif */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/60">
-        <div>
+    <div className="flex flex-col gap-3.5 sm:gap-4 w-full max-w-6xl mx-auto">
+      {/* Header Dashboard Ringkas */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-border/70">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <LayoutDashboard className="text-primary h-6 w-6" />
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Dashboard {ROLE_LABELS[data.role]}</h1>
+            <LayoutDashboard className="text-primary h-5 w-5 shrink-0" />
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight truncate">
+              Dashboard {ROLE_LABELS[data.role]}
+            </h1>
           </div>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Selamat datang kembali, <strong className="text-foreground">{me?.name}</strong>. {data.scopeLabel}.
+          <p className="text-xs text-muted-foreground mt-0.5 truncate">
+            Selamat datang kembali, <strong className="text-foreground">{me?.name}</strong> · {data.scopeLabel}.
           </p>
         </div>
 
         {isStudent && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {!thesis ? (
               <Button asChild size="sm" className="gap-1.5 text-xs">
                 <Link to="/topik">
@@ -75,41 +75,40 @@ export function DashboardPage() {
         )}
       </div>
 
-      {/* Layout Grid 2 Kolom Lebar (Memaksimalkan Sisi Kanan & Kiri) */}
-      <div className="grid gap-5 lg:grid-cols-12">
+      {/* Layout Grid 2 Kolom Seimbang (Muat 1 Layar Desktop Tanpa Scroll) */}
+      <div className="grid gap-3.5 sm:gap-4 lg:grid-cols-12 items-start">
         {/* KOLOM KIRI (Profil, Tahapan Tesis, & Metrik Bimbingan) */}
-        <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-5">
-          {/* TAMPILAN PROFIL MAHASISWA & TAHAPAN TESIS */}
+        <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-3.5 sm:gap-4">
           {isStudent ? (
             thesis ? (
-              <Card className="shadow-xs border-border">
-                <CardHeader className="p-4 sm:p-5 pb-3 border-b border-border/70">
+              <Card>
+                <CardHeader className="p-3.5 sm:p-4 pb-2.5 border-b border-border/70">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-primary/10 text-primary">
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-primary/10 text-primary">
                       {thesis.program} · {thesis.term}
                     </span>
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
                       Status: {thesis.status}
                     </span>
                   </div>
-                  <CardTitle className="text-base sm:text-lg font-bold text-foreground mt-2 leading-snug">
+                  <CardTitle className="text-sm sm:text-base font-bold text-foreground mt-1.5 leading-snug line-clamp-2">
                     {thesis.title}
                   </CardTitle>
                 </CardHeader>
 
-                <CardContent className="p-4 sm:p-5 pt-4 flex flex-col gap-4">
-                  {/* TAHAP SAAT INI (Mapping Dinamis Kondisi Mahasiswa) */}
+                <CardContent className="p-3.5 sm:p-4 pt-3 flex flex-col gap-3">
+                  {/* Tahap Saat Ini */}
                   <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                        <GraduationCap size={15} className="text-primary" /> Tahap Saat Ini:
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-[11px] font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                        <GraduationCap size={14} className="text-primary" /> Tahap Saat Ini
                       </span>
                       <span className="text-xs font-bold text-primary">
                         {(THESIS_STAGE_LABELS as any)[thesis.stage] ?? thesis.stage}
                       </span>
                     </div>
 
-                    <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <ol className="grid grid-cols-3 gap-2">
                       {PROPOSAL_STAGES.map((stg, i) => {
                         const isPast = currentStageIdx !== -1 && i < currentStageIdx;
                         const isCurrent = i === currentStageIdx;
@@ -118,15 +117,19 @@ export function DashboardPage() {
                           <li
                             key={stg}
                             className={cn(
-                              "rounded-lg border px-3 py-2.5 text-center text-xs transition-all flex flex-col items-center justify-center gap-1",
-                              isPast && "bg-emerald-50/80 border-emerald-300 text-emerald-800 font-semibold shadow-2xs",
-                              isCurrent && "bg-primary border-primary text-primary-foreground font-bold shadow-xs",
+                              "rounded-lg border px-2.5 py-2 text-center text-xs transition-all flex items-center justify-center gap-1.5",
+                              isPast && "bg-emerald-50/80 border-emerald-300 text-emerald-800 font-semibold",
+                              isCurrent && "bg-primary border-primary text-primary-foreground font-bold shadow-2xs",
                               !isPast && !isCurrent && "border-border text-muted-foreground bg-muted/20"
                             )}
                           >
-                            <span className="truncate w-full font-medium">{THESIS_STAGE_LABELS[stg]}</span>
-                            {isPast && <CheckCircle2 size={13} className="text-emerald-700" />}
-                            {isCurrent && <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">Aktif</span>}
+                            <span className="truncate font-medium">{THESIS_STAGE_LABELS[stg]}</span>
+                            {isPast && <CheckCircle2 size={13} className="text-emerald-700 shrink-0" />}
+                            {isCurrent && (
+                              <span className="hidden sm:inline text-[10px] bg-white/20 px-1.5 py-0.5 rounded-full font-bold shrink-0">
+                                Aktif
+                              </span>
+                            )}
                           </li>
                         );
                       })}
@@ -134,22 +137,23 @@ export function DashboardPage() {
                   </div>
 
                   {/* Ringkasan Dosen Pembimbing */}
-                  <div className="pt-2 border-t border-border/70">
-                    <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block mb-2">
-                      Dosen Pembimbing Tugas Akhir:
+                  <div className="pt-2.5 border-t border-border/70">
+                    <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block mb-1.5">
+                      Dosen Pembimbing Tugas Akhir
                     </span>
-                    <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div className="grid gap-2 sm:grid-cols-2">
                       {thesis.supervisors?.map((sp: any, idx: number) => (
-                        <div key={idx} className="rounded-lg border border-border p-3 bg-muted/20 text-xs">
-                          <div className="font-bold text-foreground flex items-center gap-1.5">
-                            <UserCheck size={14} className="text-primary" /> {sp.name}
+                        <div key={idx} className="rounded-lg border border-border p-2.5 bg-muted/25 text-xs">
+                          <div className="font-semibold text-foreground flex items-center gap-1.5 truncate">
+                            <UserCheck size={13} className="text-primary shrink-0" />
+                            <span className="truncate">{sp.name}</span>
                           </div>
-                          <div className="text-muted-foreground mt-0.5">
+                          <div className="text-muted-foreground mt-0.5 text-[11px] truncate">
                             <span className="font-semibold text-primary">{sp.type.replace("_", " ")}</span> · NIP: {sp.nip}
                           </div>
                           {sp.expertise && (
                             <div className="text-[11px] text-muted-foreground italic mt-0.5 truncate">
-                              Bidang: {sp.expertise}
+                              {sp.expertise}
                             </div>
                           )}
                         </div>
@@ -159,14 +163,14 @@ export function DashboardPage() {
                 </CardContent>
               </Card>
             ) : (
-              /* Mahasiswa Belum Memiliki Topik (Seperti Akun Baru Rizky Pratama) */
-              <Card className="shadow-xs border-dashed border-primary/40 bg-primary/5 p-6 text-center">
-                <Compass className="h-10 w-10 text-primary mx-auto mb-2 opacity-80" />
-                <h3 className="text-base font-bold text-foreground">Anda Belum Memilih Topik Riset Tesis</h3>
-                <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto mt-1">
-                  Saat ini akun Anda berada pada tahap persiapan. Silakan pilih topik riset yang disediakan dosen pada katalog Topic Shopping atau ajukan topik mandiri Anda.
+              /* Mahasiswa Belum Memiliki Topik */
+              <Card className="border-dashed border-primary/40 bg-primary/5 p-5 text-center">
+                <Compass className="h-9 w-9 text-primary mx-auto mb-2 opacity-80" />
+                <h3 className="text-sm sm:text-base font-bold text-foreground">Anda Belum Memilih Topik Riset Tesis</h3>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto mt-1">
+                  Silakan pilih topik riset yang disediakan dosen pada katalog Topic Shopping atau ajukan topik mandiri Anda.
                 </p>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                   <Button asChild size="sm" className="gap-1.5 text-xs">
                     <Link to="/topik">
                       <Compass size={14} /> Buka Topic Shopping
@@ -176,36 +180,36 @@ export function DashboardPage() {
               </Card>
             )
           ) : (
-            /* TAMPILAN PROFIL DOSEN PEMBIMBING & DISTRIBUSI MAHASISWA */
+            /* Tampilan Profil Dosen Pembimbing & Distribusi Mahasiswa */
             lecturer && (
-              <Card className="shadow-xs border-border">
-                <CardHeader className="p-4 sm:p-5 pb-3 border-b border-border/70">
+              <Card>
+                <CardHeader className="p-3.5 sm:p-4 pb-2.5 border-b border-border/70">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-primary/10 text-primary">
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-primary/10 text-primary">
                       Profil Akademik Dosen
                     </span>
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 tabular-nums">
                       Bimbingan Aktif: {lecturer.activeSupervisees} / {lecturer.quota} Mahasiswa
                     </span>
                   </div>
-                  <CardTitle className="text-base sm:text-lg font-bold text-foreground mt-1">
+                  <CardTitle className="text-sm sm:text-base font-bold text-foreground mt-1">
                     {lecturer.name}
                   </CardTitle>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-muted-foreground truncate">
                     NIP: {lecturer.nip} · Keahlian: {lecturer.expertise ?? "Digital Forensics & Cybersecurity"}
                   </p>
                 </CardHeader>
-                <CardContent className="p-4 sm:p-5 pt-4">
-                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block mb-2">
-                    Distribusi Tahapan Mahasiswa Bimbingan Anda:
+                <CardContent className="p-3.5 sm:p-4 pt-3">
+                  <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block mb-2">
+                    Distribusi Tahapan Mahasiswa Bimbingan
                   </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-3 gap-2">
                     {PROPOSAL_STAGES.map((stg) => {
                       const count = stageDist[stg] ?? 0;
                       return (
-                        <div key={stg} className="rounded-lg border border-border p-3 text-center bg-muted/20">
-                          <div className="text-xs font-semibold text-muted-foreground truncate">{THESIS_STAGE_LABELS[stg]}</div>
-                          <div className="text-xl font-bold text-primary mt-1">{count}</div>
+                        <div key={stg} className="rounded-lg border border-border p-2.5 text-center bg-muted/25">
+                          <div className="text-[11px] font-semibold text-muted-foreground truncate">{THESIS_STAGE_LABELS[stg]}</div>
+                          <div className="text-lg font-bold text-primary mt-0.5 tabular-nums">{count}</div>
                           <div className="text-[10px] text-muted-foreground">Mahasiswa</div>
                         </div>
                       );
@@ -217,79 +221,85 @@ export function DashboardPage() {
           )}
 
           {/* Grid Statistik Bimbingan (3 Kartu Metrik) */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3.5">
             {stats.map((s) => (
-              <Card key={s.label} className={cn("shadow-xs border", s.bg)}>
-                <CardContent className="p-4 sm:p-5">
-                  <div className="text-xs sm:text-sm text-muted-foreground font-semibold">Bimbingan {s.label}</div>
-                  <div className={`text-3xl sm:text-4xl font-extrabold mt-1 ${s.color}`}>{s.value}</div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">Sesi logbook tercatat</div>
+              <Card key={s.label} className={cn("border", s.bg)}>
+                <CardContent className="p-3 sm:p-4">
+                  <div className="text-[11px] sm:text-xs text-muted-foreground font-semibold truncate">
+                    Bimbingan {s.label}
+                  </div>
+                  <div className={`text-2xl sm:text-3xl font-extrabold mt-0.5 tabular-nums ${s.color}`}>
+                    {s.value}
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5 truncate">
+                    Sesi tercatat
+                  </div>
                 </CardContent>
               </Card>
             ))}
           </div>
         </div>
 
-        {/* KOLOM KANAN (Target Semester & Antrean Tugas - Mengisi Area yang Kosong) */}
-        <div className="lg:col-span-5 xl:col-span-4 flex flex-col gap-5">
+        {/* KOLOM KANAN (Target Semester, Antrean Tugas, & Pintasan Cepat) */}
+        <div className="lg:col-span-5 xl:col-span-4 flex flex-col gap-3.5 sm:gap-4">
           {/* Target Capaian Semester */}
-          <Card className="shadow-xs border-border">
-            <CardHeader className="p-4 sm:p-5 pb-2">
-              <CardTitle className="text-base sm:text-lg flex items-center justify-between">
+          <Card>
+            <CardHeader className="p-3.5 sm:p-4 pb-1.5">
+              <CardTitle className="text-sm sm:text-base flex items-center justify-between">
                 <span>Pencapaian Target</span>
-                <span className="text-xs font-bold text-primary">{data.percent}%</span>
+                <span className="text-xs font-bold text-primary tabular-nums">{data.percent}%</span>
               </CardTitle>
             </CardHeader>
-            <CardContent className="p-4 sm:p-5 pt-2">
-              <div className="mb-2 flex items-center justify-between text-xs sm:text-sm">
-                <span>{data.counts.disetujui} dari {data.target} bimbingan disetujui</span>
-                <span className="font-mono text-muted-foreground text-xs">Target: {data.target}</span>
+            <CardContent className="p-3.5 sm:p-4 pt-1">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="tabular-nums">{data.counts.disetujui} dari {data.target} disetujui</span>
+                <span className="font-mono text-muted-foreground text-[11px] tabular-nums">Target: {data.target}</span>
               </div>
               <Progress value={data.percent} />
-              <p className="mt-2.5 text-[11px] sm:text-xs text-muted-foreground leading-relaxed">
+              <p className="mt-2 text-[11px] text-muted-foreground leading-snug">
                 {isStudent
-                  ? `Minimal 4 bimbingan disetujui untuk mendaftar Seminar Proposal. Capaian saat ini: ${data.counts.disetujui} sesi.`
+                  ? `Minimal 4 bimbingan disetujui untuk mendaftar Seminar Proposal.`
                   : `Target bimbingan semester berjalan: ${data.target} sesi per mahasiswa.`}
               </p>
             </CardContent>
           </Card>
 
           {/* Antrean / Tugas Terbaru */}
-          <Card className="shadow-xs border-border flex-1">
-            <CardHeader className="p-4 sm:p-5 pb-2 border-b border-border/70">
-              <CardTitle className="text-base sm:text-lg flex items-center justify-between">
+          <Card>
+            <CardHeader className="p-3.5 sm:p-4 pb-2 border-b border-border/70">
+              <CardTitle className="text-sm sm:text-base flex items-center justify-between">
                 <span>{isStudent ? "Tugas & Riwayat Saya" : "Antrean Validasi Terbaru"}</span>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary tabular-nums">
                   {data.tasks.length}
                 </span>
               </CardTitle>
             </CardHeader>
-            <CardContent className="p-4 sm:p-5 pt-2">
-              {data.tasks.length === 0 ? (
-                <div className="py-8 text-center text-xs text-muted-foreground">
-                  <CheckCircle2 size={24} className="mx-auto mb-1.5 text-emerald-600 opacity-80" />
-                  Tidak ada tugas atau antrean yang tertunda saat ini.
+            <CardContent className="p-3.5 sm:p-4 pt-2">
+              {visibleTasks.length === 0 ? (
+                <div className="py-5 text-center text-xs text-muted-foreground">
+                  <CheckCircle2 size={22} className="mx-auto mb-1 text-emerald-600 opacity-80" />
+                  Tidak ada tugas atau antrean yang tertunda.
                 </div>
               ) : (
                 <ul className="divide-y divide-border/70">
-                  {data.tasks.map((t) => (
-                    <li key={t.id} className="flex flex-col gap-1.5 py-3 text-xs sm:text-sm">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="font-semibold text-foreground line-clamp-1">{t.topic}</div>
+                  {visibleTasks.map((t) => (
+                    <li key={t.id} className="flex flex-col gap-1 py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-semibold text-foreground truncate">{t.topic}</div>
                         <StatusBadge status={t.status} label={LOGBOOK_STATUS_LABELS[t.status]} />
                       </div>
                       <div className="text-[11px] text-muted-foreground flex items-center justify-between">
-                        <span>{t.studentName} · {fmtDate(t.sessionDate)}</span>
+                        <span className="truncate">{t.studentName} · {fmtDate(t.sessionDate)}</span>
                         {isStudent ? (
                           <Link
-                            className="font-bold text-primary hover:underline"
+                            className="font-bold text-primary hover:underline shrink-0"
                             to="/logbook/$logbookId/edit"
                             params={{ logbookId: t.id }}
                           >
                             Buka
                           </Link>
                         ) : (
-                          <Link className="font-bold text-primary hover:underline" to="/validasi">
+                          <Link className="font-bold text-primary hover:underline shrink-0" to="/validasi">
                             Validasi
                           </Link>
                         )}
@@ -301,32 +311,29 @@ export function DashboardPage() {
             </CardContent>
           </Card>
 
-          {/* Quick Shortcuts */}
-          <Card className="shadow-xs border-border p-4 bg-muted/15">
-            <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block mb-2.5">
-              Alur Tahapan Akademik:
-            </span>
-            <div className="flex flex-col gap-2">
+          {/* Pintasan Cepat Horizontal */}
+          <Card className="p-2.5 bg-card">
+            <div className="grid grid-cols-3 gap-1.5 text-center">
               <Link
                 to="/topik"
-                className="flex items-center justify-between p-2 rounded-md hover:bg-muted text-xs font-medium transition-colors"
+                className="flex flex-col items-center justify-center gap-1 rounded-lg p-2 hover:bg-muted text-[11px] font-medium text-foreground transition-colors"
               >
-                <span className="flex items-center gap-2"><Compass size={14} className="text-primary" /> Proposal & Topik</span>
-                <span className="text-[11px] text-muted-foreground">Buka ➜</span>
+                <Compass size={15} className="text-primary" />
+                <span className="truncate w-full">Topik</span>
               </Link>
               <Link
                 to="/logbook"
-                className="flex items-center justify-between p-2 rounded-md hover:bg-muted text-xs font-medium transition-colors"
+                className="flex flex-col items-center justify-center gap-1 rounded-lg p-2 hover:bg-muted text-[11px] font-medium text-foreground transition-colors"
               >
-                <span className="flex items-center gap-2"><BookOpen size={14} className="text-primary" /> Logbook Bimbingan</span>
-                <span className="text-[11px] text-muted-foreground">Buka ➜</span>
+                <BookOpen size={15} className="text-primary" />
+                <span className="truncate w-full">Logbook</span>
               </Link>
               <Link
                 to="/seminar"
-                className="flex items-center justify-between p-2 rounded-md hover:bg-muted text-xs font-medium transition-colors"
+                className="flex flex-col items-center justify-center gap-1 rounded-lg p-2 hover:bg-muted text-[11px] font-medium text-foreground transition-colors"
               >
-                <span className="flex items-center gap-2"><Presentation size={14} className="text-primary" /> Seminar Proposal</span>
-                <span className="text-[11px] text-muted-foreground">Buka ➜</span>
+                <Presentation size={15} className="text-primary" />
+                <span className="truncate w-full">Seminar</span>
               </Link>
             </div>
           </Card>

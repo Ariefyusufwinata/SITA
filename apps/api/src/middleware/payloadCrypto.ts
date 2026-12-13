@@ -71,7 +71,9 @@ function isExemptPath(pathname: string): boolean {
     pathname === "/api/health" ||
     pathname === "/api/openapi.json" ||
     pathname.startsWith("/api/docs") ||
-    pathname.startsWith("/docs")
+    pathname.startsWith("/docs") ||
+    pathname === "/api/documents/public" ||
+    pathname.startsWith("/api/documents/public/")
   );
 }
 

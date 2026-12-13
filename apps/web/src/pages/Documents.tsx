@@ -1,6 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Eye, FileText, FolderOpen, Trash2, Upload, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Eye,
+  FileText,
+  Folder,
+  FolderOpen,
+  Globe,
+  Link2,
+  Lock,
+  Search,
+  Trash2,
+  Upload,
+  User,
+  X,
+} from "lucide-react";
 import { apiFetch, auth } from "@/lib/api";
 import { fmtDateTime } from "@/lib/utils";
 import { useMe } from "@/components/Layout";
@@ -14,6 +31,8 @@ interface DocumentItem {
   thesisTitle: string | null;
   ownerUserId: string;
   ownerName: string;
+  isPublic: boolean;
+  publicUrl: string | null;
   createdAt: string;
   file: {
     id: string;
@@ -27,6 +46,7 @@ interface DocumentItem {
 }
 
 const CATEGORIES = [
+  { value: "TEMPLATE", label: "Template & Panduan" },
   { value: "PROPOSAL", label: "Proposal" },
   { value: "LOGBOOK", label: "Lampiran Logbook" },
   { value: "SEMINAR", label: "Dokumen Seminar" },
@@ -66,11 +86,22 @@ export function DocumentsPage() {
   const { data: me } = useMe();
   const currentRole = me?.role ?? auth.role;
   const isSuperAdmin = currentRole === "ADMIN_TI";
+  const isStudent = currentRole === "MAHASISWA";
+  const isStaff =
+    currentRole === "ADMIN_PRODI" ||
+    currentRole === "KEPALA_PRODI" ||
+    currentRole === "KOORDINATOR" ||
+    isSuperAdmin;
 
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("PROPOSAL");
   const [file, setFile] = useState<File | null>(null);
+  const [uploadPublic, setUploadPublic] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [collapsedOwners, setCollapsedOwners] = useState<Set<string>>(() => new Set());
+  const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(() => new Set());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
@@ -110,6 +141,21 @@ export function DocumentsPage() {
     },
   });
 
+  const { data: publicDocs = [] } = useQuery<DocumentItem[]>({
+    queryKey: ["public-documents"],
+    enabled: isStudent,
+    queryFn: async () => {
+      const res = await apiFetch("/api/documents/public");
+      if (!res.ok) return [];
+      return res.json();
+    },
+  });
+
+  const visiblePublicDocs = useMemo(() => {
+    if (!filterCategory) return publicDocs;
+    return publicDocs.filter((d) => d.category === filterCategory || d.category === "TEMPLATE");
+  }, [publicDocs, filterCategory]);
+
   const uploadMutation = useMutation({
     mutationFn: async () => {
       if (!file) throw new Error("Pilih file terlebih dahulu");
@@ -117,6 +163,7 @@ export function DocumentsPage() {
       formData.append("file", file);
       formData.append("category", category);
       if (title.trim()) formData.append("title", title.trim());
+      if (isStaff && uploadPublic) formData.append("isPublic", "true");
 
       const res = await apiFetch("/api/documents/upload", {
         method: "POST",
@@ -130,6 +177,7 @@ export function DocumentsPage() {
       setErrorMsg(null);
       setTitle("");
       setFile(null);
+      setUploadPublic(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
       qc.invalidateQueries({ queryKey: ["documents"] });
     },
@@ -137,6 +185,37 @@ export function DocumentsPage() {
       setErrorMsg(err?.message ?? "Gagal mengunggah dokumen");
     },
   });
+
+  const toggleVisibilityMutation = useMutation({
+    mutationFn: async ({ docId, isPublic }: { docId: string; isPublic: boolean }) => {
+      const res = await apiFetch(`/api/documents/${docId}/visibility`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isPublic }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error ?? "Gagal mengubah visibilitas dokumen");
+      return body;
+    },
+    onSuccess: () => {
+      setErrorMsg(null);
+      qc.invalidateQueries({ queryKey: ["documents"] });
+    },
+    onError: (err: any) => {
+      setErrorMsg(err?.message ?? "Gagal mengubah visibilitas dokumen");
+    },
+  });
+
+  const handleCopyPublicUrl = async (doc: DocumentItem) => {
+    const fullUrl = `${window.location.origin}${doc.publicUrl ?? `/api/documents/public/${doc.id}`}`;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setCopiedId(doc.id);
+      setTimeout(() => setCopiedId((prev) => (prev === doc.id ? null : prev)), 2000);
+    } catch {
+      window.prompt("Salin tautan publik berikut:", fullUrl);
+    }
+  };
 
   const deleteMutation = useMutation({
     mutationFn: async (docId: string) => {
@@ -215,8 +294,92 @@ export function DocumentsPage() {
     }
   };
 
+  const filteredDocs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return docs;
+    return docs.filter(
+      (d) =>
+        d.ownerName.toLowerCase().includes(q) ||
+        d.title.toLowerCase().includes(q) ||
+        d.category.toLowerCase().includes(q) ||
+        (d.file?.fileName ?? "").toLowerCase().includes(q) ||
+        (d.thesisTitle ?? "").toLowerCase().includes(q)
+    );
+  }, [docs, searchQuery]);
+
+  const ownerRoots = useMemo(() => {
+    const ownerMap = new Map<
+      string,
+      {
+        ownerUserId: string;
+        ownerName: string;
+        thesisTitle: string | null;
+        categories: Map<string, DocumentItem[]>;
+        totalFiles: number;
+      }
+    >();
+
+    for (const doc of filteredDocs) {
+      let group = ownerMap.get(doc.ownerUserId);
+      if (!group) {
+        group = {
+          ownerUserId: doc.ownerUserId,
+          ownerName: doc.ownerName,
+          thesisTitle: doc.thesisTitle,
+          categories: new Map(),
+          totalFiles: 0,
+        };
+        ownerMap.set(doc.ownerUserId, group);
+      }
+      if (!group.thesisTitle && doc.thesisTitle) {
+        group.thesisTitle = doc.thesisTitle;
+      }
+      const list = group.categories.get(doc.category) ?? [];
+      list.push(doc);
+      group.categories.set(doc.category, list);
+      group.totalFiles += 1;
+    }
+
+    return Array.from(ownerMap.values())
+      .sort((a, b) => a.ownerName.localeCompare(b.ownerName, "id"))
+      .map((g) => ({
+        ...g,
+        categoryList: Array.from(g.categories.entries()).sort(([a], [b]) => a.localeCompare(b)),
+      }));
+  }, [filteredDocs]);
+
+  const toggleOwner = (ownerId: string) => {
+    setCollapsedOwners((prev) => {
+      const next = new Set(prev);
+      if (next.has(ownerId)) next.delete(ownerId);
+      else next.add(ownerId);
+      return next;
+    });
+  };
+
+  const toggleCategory = (key: string) => {
+    setCollapsedCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const allCollapsed = ownerRoots.length > 0 && ownerRoots.every((o) => collapsedOwners.has(o.ownerUserId));
+  const toggleAllRoots = () => {
+    if (allCollapsed) {
+      setCollapsedOwners(new Set());
+      setCollapsedCategories(new Set());
+    } else {
+      setCollapsedOwners(new Set(ownerRoots.map((o) => o.ownerUserId)));
+    }
+  };
+
+  const categoryLabel = (code: string) => CATEGORIES.find((c) => c.value === code)?.label ?? code;
+
   return (
-    <div className="flex flex-col gap-6 max-w-6xl">
+    <div className="flex flex-col gap-5 sm:gap-6 w-full max-w-6xl mx-auto">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Dokumen Pendukung</h1>
         <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
@@ -259,7 +422,7 @@ export function DocumentsPage() {
             <div className="space-y-1.5">
               <Label className="text-xs sm:text-sm">Kategori</Label>
               <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-                {CATEGORIES.map((c) => (
+                {CATEGORIES.filter((c) => isStaff || c.value !== "TEMPLATE").map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
@@ -268,11 +431,11 @@ export function DocumentsPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs sm:text-sm">File (PDF/Office/Gambar, maks. 25 MB)</Label>
+              <Label className="text-xs sm:text-sm">File (PDF/Office/Gambar/ZIP, maks. 25 MB)</Label>
               <Input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.txt"
+                accept=".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.txt,.zip"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
             </div>
@@ -287,110 +450,365 @@ export function DocumentsPage() {
                 {uploadMutation.isPending ? "Mengunggah..." : "Upload ke SFTPGo"}
               </Button>
             </div>
+
+            {isStaff && (
+              <label className="md:col-span-4 flex items-center gap-2 text-xs sm:text-sm text-foreground cursor-pointer select-none pt-1">
+                <input
+                  type="checkbox"
+                  checked={uploadPublic}
+                  onChange={(e) => setUploadPublic(e.target.checked)}
+                  className="h-4 w-4 rounded border-border accent-primary cursor-pointer"
+                />
+                <Globe size={14} className="text-emerald-600 shrink-0" />
+                <span>
+                  Jadikan <strong>Dokumen Publik</strong> (Template / Panduan — tampil untuk semua pengguna &amp; dapat diakses lewat tautan langsung tanpa login)
+                </span>
+              </label>
+            )}
           </form>
         </CardContent>
       </Card>
 
-      {/* Daftar Dokumen */}
-      <Card>
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <FolderOpen size={18} /> Daftar Dokumen ({docs.length})
-          </CardTitle>
-          <div className="w-full sm:w-52">
-            <Select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
-              <option value="">Semua Kategori</option>
-              {CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <p className="text-sm text-muted-foreground py-6 text-center">Memuat daftar dokumen...</p>
-          ) : docs.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">
-              Belum ada dokumen yang diunggah.
-            </p>
-          ) : (
-            <div className="divide-y divide-border">
-              {docs.map((doc) => {
-                const canDelete = isSuperAdmin || doc.ownerUserId === me?.id;
+      {/* Template & Panduan Resmi untuk Mahasiswa (sesuai kategori yang dipilih / TEMPLATE) */}
+      {isStudent && visiblePublicDocs.length > 0 && (
+        <Card className="border-emerald-200/80 bg-emerald-50/20">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Globe size={17} className="text-emerald-600" />
+              <span>Template &amp; Panduan Resmi</span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-1">
+            <div className="divide-y divide-border/70 rounded-lg border border-border bg-white">
+              {visiblePublicDocs.map((doc) => {
                 const previewKind = doc.file
                   ? getPreviewKind(doc.file.mimeType, doc.file.fileName)
                   : null;
                 return (
                   <div
                     key={doc.id}
-                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                   >
-                    <div className="flex items-start gap-3 min-w-0">
-                      <FileText size={20} className="text-primary shrink-0 mt-0.5" />
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <FileText size={17} className="text-emerald-600 shrink-0 mt-0.5" />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          {previewKind ? (
-                            <button
-                              type="button"
-                              onClick={() => handlePreview(doc)}
-                              className="font-medium text-sm truncate text-left hover:text-primary hover:underline cursor-pointer"
-                            >
-                              {doc.title}
-                            </button>
-                          ) : (
-                            <span className="font-medium text-sm truncate">{doc.title}</span>
-                          )}
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
-                            {doc.category}
+                          <span className="font-medium text-xs sm:text-sm text-foreground truncate">{doc.title}</span>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+                            {categoryLabel(doc.category)}
                           </span>
                         </div>
-                        <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
-                          <span>File: {doc.file?.fileName ?? "-"}</span>
-                          {doc.file && <span>Ukuran: {formatBytes(doc.file.sizeBytes)}</span>}
-                          <span>Pemilik: {doc.ownerName}</span>
-                          <span>Diunggah: {fmtDateTime(doc.file?.uploadedAt ?? doc.createdAt)}</span>
+                        <div className="text-[11px] text-muted-foreground mt-0.5 flex flex-wrap gap-x-2.5">
+                          <span className="font-mono">{doc.file?.fileName ?? "-"}</span>
+                          {doc.file && <span className="tabular-nums">{formatBytes(doc.file.sizeBytes)}</span>}
                         </div>
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {previewKind && (
                         <Button
                           size="sm"
                           variant="secondary"
+                          className="h-7.5 px-2.5 text-xs"
                           disabled={previewingId === doc.id}
                           onClick={() => handlePreview(doc)}
                         >
-                          <Eye size={14} className="mr-1.5" />
+                          <Eye size={13} className="mr-1" />
                           {previewingId === doc.id ? "Memuat..." : "Preview"}
                         </Button>
                       )}
                       <Button
                         size="sm"
                         variant="outline"
+                        className="h-7.5 px-2.5 text-xs"
                         disabled={downloadingId === doc.id}
                         onClick={() => handleDownload(doc)}
                       >
-                        <Download size={14} className="mr-1.5" />
+                        <Download size={13} className="mr-1" />
                         {downloadingId === doc.id ? "Mengunduh..." : "Unduh"}
                       </Button>
-                      {canDelete && (
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          disabled={deleteMutation.isPending}
-                          onClick={() => {
-                            if (confirm(`Hapus dokumen "${doc.title}"?`)) {
-                              deleteMutation.mutate(doc.id);
-                            }
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </Button>
-                      )}
                     </div>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Root Explorer Dokumen */}
+      <Card>
+        <CardHeader className="flex flex-col gap-3 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <FolderOpen size={18} className="text-primary" />
+              <span>
+                {isStudent
+                  ? `Dokumen Saya (${filteredDocs.length} berkas)`
+                  : `Root Dokumen (${filteredDocs.length} berkas · ${ownerRoots.length} pemilik)`}
+              </span>
+            </CardTitle>
+            {ownerRoots.length > 0 && (
+              <Button type="button" size="sm" variant="outline" className="h-8 text-xs self-start sm:self-auto" onClick={toggleAllRoots}>
+                {allCollapsed ? "Buka Semua Folder" : "Tutup Semua Folder"}
+              </Button>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  isStudent
+                    ? "Cari judul dokumen atau nama berkas…"
+                    : "Cari nama pemilik, judul dokumen, atau nama berkas…"
+                }
+                className="pl-9 h-9 text-xs sm:text-sm"
+              />
+            </div>
+            <div className="w-full sm:w-52">
+              <Select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)} className="h-9 text-xs sm:text-sm">
+                <option value="">Semua Kategori</option>
+                {CATEGORIES.filter((c) => !isStudent || c.value !== "TEMPLATE").map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent>
+          {isLoading ? (
+            <p className="text-sm text-muted-foreground py-6 text-center">Memuat struktur dokumen...</p>
+          ) : ownerRoots.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-8 text-center">
+              Belum ada dokumen yang cocok dengan filter ini.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {/* Root Path Indicator */}
+              <div className="flex items-center gap-1.5 text-xs font-mono text-muted-foreground px-2 py-1 rounded-md bg-muted/50 border border-border/60">
+                <FolderOpen size={13} className="text-primary shrink-0" />
+                <span>/documents</span>
+              </div>
+
+              {ownerRoots.map((owner) => {
+                const ownerOpen = Boolean(searchQuery.trim()) || !collapsedOwners.has(owner.ownerUserId);
+
+                return (
+                  <div key={owner.ownerUserId} className="rounded-lg border border-border bg-white overflow-hidden">
+                    {/* Level 1: Folder Pemilik */}
+                    <button
+                      type="button"
+                      onClick={() => toggleOwner(owner.ownerUserId)}
+                      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-muted/35 hover:bg-muted/65 transition-colors text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {ownerOpen ? (
+                          <ChevronDown size={16} className="text-muted-foreground shrink-0" />
+                        ) : (
+                          <ChevronRight size={16} className="text-muted-foreground shrink-0" />
+                        )}
+                        {ownerOpen ? (
+                          <FolderOpen size={18} className="text-amber-600 shrink-0" />
+                        ) : (
+                          <Folder size={18} className="text-amber-600 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                              <User size={13} className="text-primary shrink-0" />
+                              {owner.ownerName}
+                            </span>
+                            {owner.ownerUserId === me?.id && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                                Saya
+                              </span>
+                            )}
+                          </div>
+                          {owner.thesisTitle && (
+                            <div className="text-[11px] text-muted-foreground truncate max-w-xl mt-0.5">
+                              {owner.thesisTitle}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <span className="text-[11px] font-medium text-muted-foreground shrink-0 tabular-nums">
+                        {owner.categoryList.length} folder · {owner.totalFiles} berkas
+                      </span>
+                    </button>
+
+                    {/* Level 2: Subfolder Kategori */}
+                    {ownerOpen && (
+                      <div className="p-2.5 sm:p-3 space-y-2 border-t border-border/70">
+                        {owner.categoryList.map(([catCode, catDocs]) => {
+                          const catKey = `${owner.ownerUserId}:${catCode}`;
+                          const catOpen = Boolean(searchQuery.trim()) || !collapsedCategories.has(catKey);
+
+                          return (
+                            <div key={catKey} className="ml-2 sm:ml-4 border-l-2 border-border/80 pl-3 sm:pl-4">
+                              <button
+                                type="button"
+                                onClick={() => toggleCategory(catKey)}
+                                className="w-full flex items-center justify-between gap-2 py-1.5 px-2 rounded-md hover:bg-muted/50 transition-colors text-left cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {catOpen ? (
+                                    <ChevronDown size={14} className="text-muted-foreground shrink-0" />
+                                  ) : (
+                                    <ChevronRight size={14} className="text-muted-foreground shrink-0" />
+                                  )}
+                                  {catOpen ? (
+                                    <FolderOpen size={15} className="text-primary shrink-0" />
+                                  ) : (
+                                    <Folder size={15} className="text-primary shrink-0" />
+                                  )}
+                                  <span className="text-xs sm:text-sm font-semibold text-foreground">
+                                    {categoryLabel(catCode)}
+                                  </span>
+                                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                                    /{catCode.toLowerCase()}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                                  {catDocs.length} berkas
+                                </span>
+                              </button>
+
+                              {/* Level 3: Daftar Berkas di dalam Kategori */}
+                              {catOpen && (
+                                <div className="mt-1.5 ml-3 sm:ml-4 border-l border-border/70 pl-3 divide-y divide-border/70">
+                                  {catDocs.map((doc) => {
+                                    const canDelete = isSuperAdmin || doc.ownerUserId === me?.id;
+                                    const previewKind = doc.file
+                                      ? getPreviewKind(doc.file.mimeType, doc.file.fileName)
+                                      : null;
+
+                                    return (
+                                      <div
+                                        key={doc.id}
+                                        className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                                      >
+                                        <div className="flex items-start gap-2.5 min-w-0">
+                                          <FileText size={17} className="text-primary shrink-0 mt-0.5" />
+                                          <div className="min-w-0">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                              {previewKind ? (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handlePreview(doc)}
+                                                  className="font-medium text-xs sm:text-sm truncate text-left hover:text-primary hover:underline cursor-pointer max-w-full"
+                                                >
+                                                  {doc.title}
+                                                </button>
+                                              ) : (
+                                                <span className="font-medium text-xs sm:text-sm truncate">{doc.title}</span>
+                                              )}
+                                              {doc.isPublic && (
+                                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                                                  <Globe size={10} /> Publik
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="text-[11px] text-muted-foreground mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5">
+                                              <span className="font-mono">{doc.file?.fileName ?? "-"}</span>
+                                              {doc.file && <span className="tabular-nums">{formatBytes(doc.file.sizeBytes)}</span>}
+                                              <span>{fmtDateTime(doc.file?.uploadedAt ?? doc.createdAt)}</span>
+                                            </div>
+                                          </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                                          {doc.isPublic && (
+                                            <Button
+                                              size="sm"
+                                              variant="outline"
+                                              className="h-7.5 px-2.5 text-xs border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                                              onClick={() => handleCopyPublicUrl(doc)}
+                                              title="Salin tautan publik untuk dibagikan ke luar aplikasi"
+                                            >
+                                              {copiedId === doc.id ? (
+                                                <>
+                                                  <Check size={13} className="mr-1" /> Tersalin
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <Link2 size={13} className="mr-1" /> Salin Link
+                                                </>
+                                              )}
+                                            </Button>
+                                          )}
+                                          {isStaff && (
+                                            <Button
+                                              size="sm"
+                                              variant="ghost"
+                                              className="h-7.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                              disabled={toggleVisibilityMutation.isPending}
+                                              onClick={() =>
+                                                toggleVisibilityMutation.mutate({
+                                                  docId: doc.id,
+                                                  isPublic: !doc.isPublic,
+                                                })
+                                              }
+                                              title={doc.isPublic ? "Ubah menjadi Privat" : "Jadikan Dokumen Publik"}
+                                            >
+                                              {doc.isPublic ? <Lock size={13} /> : <Globe size={13} />}
+                                            </Button>
+                                          )}
+                                          {previewKind && (
+                                            <Button
+                                              size="sm"
+                                              variant="secondary"
+                                              className="h-7.5 px-2.5 text-xs"
+                                              disabled={previewingId === doc.id}
+                                              onClick={() => handlePreview(doc)}
+                                            >
+                                              <Eye size={13} className="mr-1" />
+                                              {previewingId === doc.id ? "Memuat..." : "Preview"}
+                                            </Button>
+                                          )}
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7.5 px-2.5 text-xs"
+                                            disabled={downloadingId === doc.id}
+                                            onClick={() => handleDownload(doc)}
+                                          >
+                                            <Download size={13} className="mr-1" />
+                                            {downloadingId === doc.id ? "Mengunduh..." : "Unduh"}
+                                          </Button>
+                                          {canDelete && (
+                                            <Button
+                                              size="sm"
+                                              variant="destructive"
+                                              className="h-7.5 px-2 text-xs"
+                                              disabled={deleteMutation.isPending}
+                                              onClick={() => {
+                                                if (confirm(`Hapus dokumen "${doc.title}"?`)) {
+                                                  deleteMutation.mutate(doc.id);
+                                                }
+                                              }}
+                                            >
+                                              <Trash2 size={13} />
+                                            </Button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -437,7 +855,6 @@ export function DocumentsPage() {
               {preview.kind === "pdf" && preview.objectUrl && (
                 <iframe
                   src={preview.objectUrl}
-                  sandbox="allow-same-origin"
                   title={preview.doc.title}
                   className="w-full h-[75vh] rounded border border-border bg-white"
                 />

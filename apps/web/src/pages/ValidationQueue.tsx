@@ -15,7 +15,7 @@ export function ValidationQueuePage() {
   const selected = data.find((d) => d.id === selectedId);
 
   return (
-    <div className="flex flex-col gap-4 sm:gap-5 max-w-6xl">
+    <div className="flex flex-col gap-5 sm:gap-6 w-full max-w-6xl mx-auto">
       <div>
         <h1 className="text-lg sm:text-2xl font-bold tracking-tight">Antrean Validasi Logbook</h1>
         <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Penilaian dan pemberian umpan balik bimbingan mahasiswa oleh dosen pembimbing.</p>

@@ -160,7 +160,7 @@ export function ThesisPage() {
   const paginated = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   return (
-    <div className="flex flex-col gap-4 sm:gap-6 max-w-6xl">
+    <div className="flex flex-col gap-5 sm:gap-6 w-full max-w-6xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div>
           <h1 className="text-lg sm:text-2xl font-bold tracking-tight">
@@ -207,7 +207,7 @@ export function ThesisPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-y border-border bg-muted/40 text-muted-foreground font-semibold">
+                  <tr className="border-y border-border bg-muted/60 text-muted-foreground text-xs uppercase tracking-wider font-semibold">
                     <th className="py-2.5 px-4">Mahasiswa</th>
                     <th className="py-2.5 px-4">Judul Tesis</th>
                     <th className="py-2.5 px-4 whitespace-nowrap">Tahap</th>

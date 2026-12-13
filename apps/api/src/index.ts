@@ -15,6 +15,20 @@ pool
       ADD COLUMN IF NOT EXISTS totp_pending_secret_enc text,
       ADD COLUMN IF NOT EXISTS totp_enabled boolean NOT NULL DEFAULT false,
       ADD COLUMN IF NOT EXISTS totp_last_step integer;
+    ALTER TABLE IF EXISTS documents
+      ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false;
+    CREATE TABLE IF NOT EXISTS seminar_documents (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      seminar_id uuid NOT NULL REFERENCES seminars(id) ON DELETE CASCADE,
+      file_name text NOT NULL,
+      mime_type varchar(150) NOT NULL,
+      size_bytes integer NOT NULL,
+      sha256_checksum varchar(64) NOT NULL,
+      storage_type varchar(20) NOT NULL DEFAULT 'LOCAL',
+      object_key text NOT NULL,
+      uploaded_by uuid NOT NULL REFERENCES users(id),
+      uploaded_at timestamptz NOT NULL DEFAULT now()
+    );
   `)
   .then(() => console.log("✅ [Database] Terhubung ke PostgreSQL & skema keamanan terverifikasi"))
   .catch((e: any) => {

@@ -1,4 +1,4 @@
-import { index, integer, pgTable, text, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgTable, text, uuid, varchar } from "drizzle-orm/pg-core";
 import { createdAt, pk, ts } from "./_helpers";
 import { approvalDecisionEnum, reviewDecisionEnum, scanStatusEnum } from "./enums";
 import { users } from "./identity";
@@ -11,6 +11,7 @@ export const documents = pgTable("documents", {
   thesisId: uuid("thesis_id").references(() => thesisProjects.id),
   category: varchar("category", { length: 80 }).notNull(),
   title: text("title").notNull(),
+  isPublic: boolean("is_public").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [index("documents_thesis_id_idx").on(t.thesisId), index("documents_owner_idx").on(t.ownerUserId)]);
 

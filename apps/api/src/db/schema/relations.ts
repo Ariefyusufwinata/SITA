@@ -6,7 +6,7 @@ import { activityTypes, activityPeriods, documentRequirements, applications } fr
 import { documents, documentVersions, applicationDocuments, documentReviews, approvalSteps } from "./documents";
 import { schedules, examinerAssignments, sessionResults, revisionItems, revisionSubmissions } from "./scheduling";
 import { notifications, auditEvents } from "./system";
-import { seminars, seminarExaminers, seminarEvaluations } from "./seminars";
+import { seminars, seminarDocuments, seminarExaminers, seminarEvaluations } from "./seminars";
 
 export const usersRelations = relations(users, ({ one, many }) => ({
   student: one(students, { fields: [users.id], references: [students.userId] }),
@@ -156,8 +156,14 @@ export const auditEventsRelations = relations(auditEvents, ({ one }) => ({
 export const seminarsRelations = relations(seminars, ({ one, many }) => ({
   thesis: one(thesisProjects, { fields: [seminars.thesisId], references: [thesisProjects.id] }),
   assigner: one(users, { fields: [seminars.assignedBy], references: [users.id] }),
+  documents: many(seminarDocuments),
   examiners: many(seminarExaminers),
   evaluations: many(seminarEvaluations),
+}));
+
+export const seminarDocumentsRelations = relations(seminarDocuments, ({ one }) => ({
+  seminar: one(seminars, { fields: [seminarDocuments.seminarId], references: [seminars.id] }),
+  uploader: one(users, { fields: [seminarDocuments.uploadedBy], references: [users.id] }),
 }));
 
 export const seminarExaminersRelations = relations(seminarExaminers, ({ one }) => ({

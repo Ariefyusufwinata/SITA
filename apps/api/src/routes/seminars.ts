@@ -1,6 +1,9 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { seminarAssignSchema, seminarEvaluationSchema, seminarSubmissionSchema } from "@sita/shared";
 import { db, schema as s } from "../db";
 import { authenticate, requireRole } from "../middleware/auth";
@@ -14,10 +17,30 @@ import {
   rolesOf,
   studentOf,
   type Env,
+  type SessionUser,
 } from "../lib";
+import {
+  INLINE_SAFE_MIMES,
+  MAX_FILE_SIZE_BYTES,
+  sanitizeFileName,
+  verifyUploadedFile,
+} from "../services/fileValidation";
+import {
+  buildSftpGoFileUrl,
+  deleteFromSftpGo,
+  downloadFromSftpGo,
+  isSftpGoConfigured,
+  uploadToSftpGo,
+} from "../services/sftpgo";
+
+const MAX_SEMINAR_FILES = 10;
+const LOCAL_SEMINAR_UPLOAD_ROOT = path.resolve(process.cwd(), "uploads", "seminars");
 
 const seminarWith = {
   assigner: true,
+  documents: {
+    orderBy: asc(s.seminarDocuments.uploadedAt),
+  },
   examiners: {
     with: { lecturer: { with: { user: true } } },
   },
@@ -39,6 +62,108 @@ async function loadSeminar(id: string) {
     where: eq(s.seminars.id, id),
     with: seminarWith,
   });
+}
+
+function resolveLocalSeminarFile(relativeKey: string): string {
+  const full = path.resolve(LOCAL_SEMINAR_UPLOAD_ROOT, relativeKey);
+  if (!full.startsWith(LOCAL_SEMINAR_UPLOAD_ROOT + path.sep)) {
+    throw new Error("Path berkas seminar tidak valid");
+  }
+  return full;
+}
+
+interface VerifiedUploadItem {
+  safeName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  buf: Uint8Array;
+}
+
+async function parseAndVerifySeminarFiles(files: File[]): Promise<
+  { ok: true; items: VerifiedUploadItem[] } | { ok: false; error: string }
+> {
+  if (files.length > MAX_SEMINAR_FILES) {
+    return { ok: false, error: `Maksimal ${MAX_SEMINAR_FILES} berkas per unggahan seminar` };
+  }
+
+  const items: VerifiedUploadItem[] = [];
+  for (const rawFile of files) {
+    if (rawFile.size === 0) {
+      return { ok: false, error: `Berkas "${rawFile.name}" kosong dan tidak dapat diunggah` };
+    }
+    if (rawFile.size > MAX_FILE_SIZE_BYTES) {
+      return { ok: false, error: `Berkas "${rawFile.name}" melebihi batas maksimal 25 MB` };
+    }
+    const buf = new Uint8Array(await rawFile.arrayBuffer());
+    const check = verifyUploadedFile(rawFile.name, buf);
+    if (!check.ok) {
+      return { ok: false, error: `${rawFile.name}: ${check.error}` };
+    }
+    items.push({
+      safeName: sanitizeFileName(rawFile.name),
+      mimeType: check.mimeType,
+      sizeBytes: rawFile.size,
+      sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+      buf,
+    });
+  }
+  return { ok: true, items };
+}
+
+async function persistSeminarFiles(seminarId: string, uploaderId: string, items: VerifiedUploadItem[]) {
+  const saved: (typeof s.seminarDocuments.$inferSelect)[] = [];
+  const useSftp = isSftpGoConfigured();
+
+  for (const item of items) {
+    const uniqueName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${item.safeName}`;
+    let storageType: "SFTPGO" | "LOCAL" = "LOCAL";
+    let objectKey: string;
+
+    if (useSftp) {
+      const remotePath = `/seminars/${seminarId}/${uniqueName}`;
+      await uploadToSftpGo(remotePath, item.buf);
+      storageType = "SFTPGO";
+      objectKey = buildSftpGoFileUrl(remotePath);
+    } else {
+      const relPath = path.join(seminarId, uniqueName);
+      const absPath = resolveLocalSeminarFile(relPath);
+      await fs.mkdir(path.dirname(absPath), { recursive: true });
+      await fs.writeFile(absPath, item.buf);
+      objectKey = relPath;
+    }
+
+    const [row] = await db
+      .insert(s.seminarDocuments)
+      .values({
+        seminarId,
+        fileName: item.safeName,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        sha256Checksum: item.sha256,
+        storageType,
+        objectKey,
+        uploadedBy: uploaderId,
+      })
+      .returning();
+    saved.push(row!);
+  }
+  return saved;
+}
+
+async function canViewSeminar(u: SessionUser, sem: LoadedSeminar): Promise<boolean> {
+  if (isStaffRole(u.role)) return true;
+  if (u.role === "MAHASISWA") {
+    return sem.thesis.student.userId === u.sub;
+  }
+  if (u.role === "PEMBIMBING" || u.role === "PENGUJI") {
+    const lc = await lecturerOf(u.sub);
+    if (!lc) return false;
+    const isSup = sem.thesis.supervisors.some((sp) => sp.active && sp.lecturerId === lc.id);
+    const isEx = sem.examiners.some((ex) => ex.lecturerId === lc.id);
+    return isSup || isEx;
+  }
+  return false;
 }
 
 function buildRequiredEvaluators(sem: LoadedSeminar) {
@@ -101,6 +226,13 @@ function shapeSeminar(sem: LoadedSeminar, currentLecturerId: string | null, isSu
     evaluationsCount: sem.evaluations.length,
     evaluationsRequired: isAssigned ? requiredEvaluators.length : 0,
     canEvaluate,
+    documents: (sem.documents ?? []).map((d) => ({
+      id: d.id,
+      fileName: d.fileName,
+      mimeType: d.mimeType,
+      sizeBytes: d.sizeBytes,
+      uploadedAt: d.uploadedAt.toISOString(),
+    })),
     examiners: sortedExaminers.map((ex) => ({
       lecturerId: ex.lecturerId,
       name: ex.lecturer.user.name,
@@ -215,8 +347,8 @@ export const seminarRoutes = new Hono<Env>()
     return c.json(sem ? shapeSeminar(sem, null, false) : null);
   })
 
-  // 4. Mahasiswa Mendaftarkan Seminar
-  .post("/", requireRole("MAHASISWA"), zValidator("json", seminarSubmissionSchema), async (c) => {
+  // 4. Mahasiswa Mendaftarkan Seminar (mendukung multi-file multipart/form-data maupun JSON URL)
+  .post("/", requireRole("MAHASISWA"), async (c) => {
     const ip = clientIp(c);
     const u = c.get("user");
     const st = await studentOf(u.sub);
@@ -246,22 +378,203 @@ export const seminarRoutes = new Hono<Env>()
       );
     }
 
-    const body = c.req.valid("json");
+    const ct = (c.req.header("Content-Type") ?? "").toLowerCase();
+    let rawUrl = "";
+    let rawNotes = "";
+    let rawFiles: File[] = [];
+
+    if (ct.includes("multipart/form-data")) {
+      const form = await c.req.parseBody({ all: true });
+      rawUrl = typeof form["proposalDocumentUrl"] === "string" ? form["proposalDocumentUrl"] : "";
+      rawNotes = typeof form["presentationNotes"] === "string" ? form["presentationNotes"] : "";
+      const collected = form["files"] ?? form["files[]"] ?? form["file"];
+      rawFiles = (Array.isArray(collected) ? collected : collected ? [collected] : []).filter(
+        (f): f is File => f instanceof File && f.size >= 0
+      );
+    } else {
+      const jsonBody = await c.req.json().catch(() => ({}));
+      rawUrl = typeof jsonBody?.proposalDocumentUrl === "string" ? jsonBody.proposalDocumentUrl : "";
+      rawNotes = typeof jsonBody?.presentationNotes === "string" ? jsonBody.presentationNotes : "";
+    }
+
+    const parsed = seminarSubmissionSchema.safeParse({
+      proposalDocumentUrl: rawUrl,
+      presentationNotes: rawNotes,
+    });
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.issues[0]?.message ?? "Data pendaftaran seminar tidak valid" }, 400);
+    }
+
+    if (!parsed.data.proposalDocumentUrl && rawFiles.length === 0) {
+      return c.json(
+        { error: "Wajib mengunggah minimal 1 berkas dokumen atau menyertakan tautan dokumen proposal." },
+        400
+      );
+    }
+
+    const verified = await parseAndVerifySeminarFiles(rawFiles);
+    if (!verified.ok) {
+      await audit(u.sub, "SEMINAR_UPLOAD_REJECTED", "seminar", th.id, { reason: verified.error }, ip, "FAILURE");
+      return c.json({ error: verified.error }, 400);
+    }
 
     const [row] = await db
       .insert(s.seminars)
       .values({
         thesisId: th.id,
-        proposalDocumentUrl: body.proposalDocumentUrl,
-        presentationNotes: body.presentationNotes,
+        proposalDocumentUrl: parsed.data.proposalDocumentUrl,
+        presentationNotes: parsed.data.presentationNotes,
         status: "MENUNGGU_PENUGASAN",
       })
       .returning();
 
+    if (verified.items.length > 0) {
+      try {
+        await persistSeminarFiles(row!.id, u.sub, verified.items);
+      } catch (err: any) {
+        await db.delete(s.seminars).where(eq(s.seminars.id, row!.id));
+        return c.json({ error: err?.message ?? "Gagal menyimpan berkas lampiran seminar" }, 502);
+      }
+    }
+
     await db.update(s.thesisProjects).set({ stage: "SEMINAR" }).where(eq(s.thesisProjects.id, th.id));
 
-    await audit(u.sub, "SEMINAR_SUBMIT", "seminar", row.id, { thesisId: th.id }, ip);
-    return c.json(row, 201);
+    await audit(
+      u.sub,
+      "SEMINAR_SUBMIT",
+      "seminar",
+      row!.id,
+      { thesisId: th.id, fileCount: verified.items.length },
+      ip
+    );
+    const created = await loadSeminar(row!.id);
+    return c.json(created ? shapeSeminar(created, null, false) : row, 201);
+  })
+
+  // 4b. Unggah berkas tambahan pada seminar yang sudah terdaftar (multi-file)
+  .post("/:id/files", requireRole("MAHASISWA"), async (c) => {
+    const ip = clientIp(c);
+    const u = c.get("user");
+    const seminarId = c.req.param("id");
+
+    const sem = await loadSeminar(seminarId);
+    if (!sem) return c.json({ error: "Data seminar tidak ditemukan" }, 404);
+
+    if (u.role !== "ADMIN_TI" && sem.thesis.student.userId !== u.sub) {
+      return c.json({ error: "Anda tidak memiliki izin mengunggah berkas ke seminar ini" }, 403);
+    }
+    if (sem.status === "SELESAI") {
+      return c.json({ error: "Seminar telah selesai dinilai; berkas terkunci" }, 409);
+    }
+
+    const form = await c.req.parseBody({ all: true });
+    const collected = form["files"] ?? form["files[]"] ?? form["file"];
+    const rawFiles = (Array.isArray(collected) ? collected : collected ? [collected] : []).filter(
+      (f): f is File => f instanceof File
+    );
+
+    if (rawFiles.length === 0) {
+      return c.json({ error: "Pilih minimal 1 berkas untuk diunggah" }, 400);
+    }
+
+    const currentCount = sem.documents?.length ?? 0;
+    if (currentCount + rawFiles.length > MAX_SEMINAR_FILES) {
+      return c.json({ error: `Total berkas seminar maksimal ${MAX_SEMINAR_FILES} berkas` }, 400);
+    }
+
+    const verified = await parseAndVerifySeminarFiles(rawFiles);
+    if (!verified.ok) {
+      await audit(u.sub, "SEMINAR_UPLOAD_REJECTED", "seminar", seminarId, { reason: verified.error }, ip, "FAILURE");
+      return c.json({ error: verified.error }, 400);
+    }
+
+    const saved = await persistSeminarFiles(sem.id, u.sub, verified.items);
+    await audit(u.sub, "SEMINAR_FILES_UPLOAD", "seminar", sem.id, { count: saved.length }, ip);
+
+    return c.json(
+      saved.map((d) => ({
+        id: d.id,
+        fileName: d.fileName,
+        mimeType: d.mimeType,
+        sizeBytes: d.sizeBytes,
+        uploadedAt: d.uploadedAt.toISOString(),
+      })),
+      201
+    );
+  })
+
+  // 4c. Unduh atau preview satu berkas lampiran seminar (dengan otorisasi ABAC)
+  .get("/:id/files/:fileId/download", async (c) => {
+    const u = c.get("user");
+    const seminarId = c.req.param("id");
+    const fileId = c.req.param("fileId");
+    const requestedInline = c.req.query("inline") === "1";
+
+    const sem = await loadSeminar(seminarId);
+    if (!sem) return c.json({ error: "Data seminar tidak ditemukan" }, 404);
+    if (!(await canViewSeminar(u, sem))) {
+      return c.json({ error: "Anda tidak memiliki izin mengunduh berkas seminar ini" }, 403);
+    }
+
+    const doc = (sem.documents ?? []).find((d) => d.id === fileId);
+    if (!doc) return c.json({ error: "Berkas seminar tidak ditemukan" }, 404);
+
+    let fileBody: BodyInit;
+    if (doc.storageType === "SFTPGO") {
+      if (!isSftpGoConfigured()) {
+        return c.json({ error: "Storage SFTPGo belum dikonfigurasi" }, 503);
+      }
+      const res = await downloadFromSftpGo(doc.objectKey);
+      fileBody = res.body;
+    } else {
+      const absPath = resolveLocalSeminarFile(doc.objectKey);
+      const buf = await fs.readFile(absPath).catch(() => null);
+      if (!buf) return c.json({ error: "Berkas fisik tidak ditemukan di server" }, 404);
+      fileBody = new Uint8Array(buf);
+    }
+
+    const allowInline = requestedInline && INLINE_SAFE_MIMES.has(doc.mimeType);
+    const disposition = allowInline ? "inline" : "attachment";
+
+    return new Response(fileBody, {
+      status: 200,
+      headers: {
+        "Content-Type": doc.mimeType || "application/octet-stream",
+        "Content-Disposition": `${disposition}; filename="${sanitizeFileName(doc.fileName)}"`,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  })
+
+  // 4d. Hapus satu berkas lampiran seminar (pemilik saat belum selesai, atau ADMIN_TI)
+  .delete("/:id/files/:fileId", requireRole("MAHASISWA"), async (c) => {
+    const ip = clientIp(c);
+    const u = c.get("user");
+    const seminarId = c.req.param("id");
+    const fileId = c.req.param("fileId");
+
+    const sem = await loadSeminar(seminarId);
+    if (!sem) return c.json({ error: "Data seminar tidak ditemukan" }, 404);
+    if (u.role !== "ADMIN_TI" && sem.thesis.student.userId !== u.sub) {
+      return c.json({ error: "Anda tidak memiliki izin menghapus berkas ini" }, 403);
+    }
+    if (sem.status === "SELESAI" && u.role !== "ADMIN_TI") {
+      return c.json({ error: "Seminar telah selesai dinilai; berkas tidak dapat dihapus" }, 409);
+    }
+
+    const doc = (sem.documents ?? []).find((d) => d.id === fileId);
+    if (!doc) return c.json({ error: "Berkas tidak ditemukan" }, 404);
+
+    if (doc.storageType === "SFTPGO" && isSftpGoConfigured()) {
+      await deleteFromSftpGo(doc.objectKey).catch(() => {});
+    } else if (doc.storageType === "LOCAL") {
+      await fs.unlink(resolveLocalSeminarFile(doc.objectKey)).catch(() => {});
+    }
+
+    await db.delete(s.seminarDocuments).where(eq(s.seminarDocuments.id, doc.id));
+    await audit(u.sub, "SEMINAR_FILE_DELETE", "seminar_document", doc.id, { seminarId, fileName: doc.fileName }, ip);
+    return c.json({ ok: true });
   })
 
   // 5. Penugasan 2 Dosen Penguji & Penetapan Tanggal Seminar
@@ -550,16 +863,7 @@ export const seminarRoutes = new Hono<Env>()
     const sem = await loadSeminar(c.req.param("id"));
     if (!sem) return c.json({ error: "Data seminar tidak ditemukan" }, 404);
 
-    let allowed = isStaffRole(u.role);
-    if (!allowed && u.role === "MAHASISWA") {
-      allowed = sem.thesis.student.userId === u.sub;
-    } else if (!allowed && (u.role === "PEMBIMBING" || u.role === "PENGUJI") && lc) {
-      const isSup = sem.thesis.supervisors.some((sp) => sp.active && sp.lecturerId === lc.id);
-      const isEx = sem.examiners.some((ex) => ex.lecturerId === lc.id);
-      allowed = isSup || isEx;
-    }
-
-    if (!allowed) {
+    if (!(await canViewSeminar(u, sem))) {
       return c.json({ error: "Anda tidak memiliki izin melihat detail seminar ini" }, 403);
     }
 
