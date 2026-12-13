@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect } from "react";
-import { Check, ChevronDown, LogOut, QrCode, Shield, ShieldCheck } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { Check, ChevronDown, LogOut, QrCode, Shield, ShieldCheck, ShieldOff } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ROLE_LABELS, type ROLE_CODES } from "@sita/shared";
-import { auth } from "@/lib/api";
+import { apiFetch, auth } from "@/lib/api";
 import { useMe } from "./Layout";
 import { RoleSwitchAuthModal } from "./RoleSwitchAuthModal";
-import { Button } from "./ui";
+import { Button, Input } from "./ui";
 
 type Role = (typeof ROLE_CODES)[number];
 
@@ -21,9 +21,32 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
   const [open, setOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingRole, setPendingRole] = useState<Role | null>(null);
+  const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
+  const [disablePassword, setDisablePassword] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
   const { data: me } = useMe();
   const qc = useQueryClient();
+
+  const disable2faMutation = useMutation({
+    mutationFn: async (password: string) => {
+      const res = await apiFetch("/api/auth/totp/disable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Gagal mematikan 2FA");
+      return data as { ok: boolean; totpEnabled: boolean };
+    },
+    onSuccess: () => {
+      if (me) {
+        auth.setUser({ ...me, totpEnabled: false });
+      }
+      qc.invalidateQueries({ queryKey: ["me"] });
+      setDisableConfirmOpen(false);
+      setDisablePassword("");
+    },
+  });
 
   const activeRole = (me?.role ?? auth.role) as Role | null;
   const serverRoles = ((me?.roles ?? auth.roles) || []) as Role[];
@@ -111,30 +134,90 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
           </div>
 
           {authenticatorEnabled && (
-            <div className="py-2.5 border-b border-border">
-            <button
-              type="button"
-              onClick={handleOpenAuthenticatorSetup}
-              className="flex w-full items-center justify-between rounded-lg border border-border bg-slate-50 px-3 py-2 text-xs hover:bg-muted transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-2 font-medium text-foreground">
+            <div className="py-2.5 border-b border-border space-y-2">
+              <button
+                type="button"
+                onClick={handleOpenAuthenticatorSetup}
+                className="flex w-full items-center justify-between rounded-lg border border-border bg-slate-50 px-3 py-2 text-xs hover:bg-muted transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 font-medium text-foreground">
+                  {totpEnabled ? (
+                    <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
+                  ) : (
+                    <QrCode size={15} className="text-amber-600 shrink-0" />
+                  )}
+                  <span>Authenticator (2FA)</span>
+                </div>
                 {totpEnabled ? (
-                  <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
+                  <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                    Aktif
+                  </span>
                 ) : (
-                  <QrCode size={15} className="text-amber-600 shrink-0" />
+                  <span className="rounded-full bg-slate-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                    Nonaktif
+                  </span>
                 )}
-                <span>Authenticator Role</span>
-              </div>
-              {totpEnabled ? (
-                <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                  Aktif
-                </span>
-              ) : (
-                <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                  Scan QR
-                </span>
+              </button>
+
+              {totpEnabled && !disableConfirmOpen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    disable2faMutation.reset();
+                    setDisablePassword("");
+                    setDisableConfirmOpen(true);
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-600 bg-white px-3 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
+                >
+                  <ShieldOff size={13} /> Matikan 2FA Akun Ini
+                </button>
               )}
-            </button>
+
+              {totpEnabled && disableConfirmOpen && (
+                <form
+                  className="rounded-lg border border-border bg-slate-50 p-2.5 space-y-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    disable2faMutation.mutate(disablePassword);
+                  }}
+                >
+                  <div className="text-[11px] font-semibold text-foreground">
+                    Konfirmasi Password untuk Matikan 2FA
+                  </div>
+                  <Input
+                    type="password"
+                    placeholder="Password akun saat ini"
+                    value={disablePassword}
+                    onChange={(e) => setDisablePassword(e.target.value)}
+                    className="h-8 text-xs"
+                    required
+                  />
+                  {disable2faMutation.isError && (
+                    <div className="text-[11px] font-medium text-destructive">{disable2faMutation.error.message}</div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 flex-1 text-[11px]"
+                      disabled={disable2faMutation.isPending}
+                      onClick={() => setDisableConfirmOpen(false)}
+                    >
+                      Batal
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="destructive"
+                      size="sm"
+                      className="h-7 flex-1 text-[11px]"
+                      disabled={disable2faMutation.isPending}
+                    >
+                      {disable2faMutation.isPending ? "Memproses…" : "Matikan 2FA"}
+                    </Button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 

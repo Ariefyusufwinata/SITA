@@ -568,6 +568,44 @@ export const authRoutes = new Hono<Env>()
 
     return c.json({ ok: true, totpEnabled: true, switched: false });
   })
+  // 2b. Menonaktifkan 2FA (Authenticator) dari profil akun dengan verifikasi password
+  .post("/totp/disable", authenticate, totpRateLimit, async (c) => {
+    const ip = clientIp(c);
+    const u = c.get("user");
+    const body = await c.req.json().catch(() => ({}));
+    const password = typeof body?.password === "string" ? body.password : "";
+
+    const user = await db.query.users.findFirst({ where: eq(s.users.id, u.sub) });
+    if (!user || !user.active) return c.json({ error: "Akun tidak ditemukan" }, 404);
+
+    if (!user.totpEnabled) {
+      return c.json({ ok: true, totpEnabled: false });
+    }
+
+    if (user.password) {
+      if (!password) {
+        return c.json({ error: "Masukkan password akun Anda untuk mematikan 2FA." }, 400);
+      }
+      if (!verifyPassword(password, user.password)) {
+        await audit(u.sub, "TOTP_DISABLE_FAILED", "user", u.sub, { reason: "BAD_PASSWORD" }, ip, "FAILURE");
+        return c.json({ error: "Password akun salah." }, 401);
+      }
+    }
+
+    await db
+      .update(s.users)
+      .set({
+        totpEnabled: false,
+        totpSecretEnc: null,
+        totpPendingSecretEnc: null,
+        totpLastStep: null,
+      })
+      .where(eq(s.users.id, user.id));
+
+    await audit(u.sub, "TOTP_DISABLED", "user", u.sub, {}, ip, "SUCCESS");
+
+    return c.json({ ok: true, totpEnabled: false });
+  })
   // 3. Pergantian peran aktif: WAJIB terverifikasi tabel user_roles + kode TOTP 6 digit dari Authenticator
   .post("/switch-role", authenticate, totpRateLimit, async (c) => {
     const ip = clientIp(c);

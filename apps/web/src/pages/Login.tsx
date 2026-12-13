@@ -4,9 +4,8 @@ import { ArrowLeft, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { apiFetch, auth, type SessionProfile } from "@/lib/api";
 import { Button, Card, CardContent, Input, Label } from "@/components/ui";
 
-function postLoginPath(user?: SessionProfile | null): string {
-  if (!user) return "/login";
-  return user.authenticatorEnabled === false || user.totpEnabled ? "/" : "/2fa";
+function postLoginPath(_user?: SessionProfile | null): string {
+  return "/";
 }
 
 export function LoginPage() {

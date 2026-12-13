@@ -22,12 +22,9 @@ const needLogin = async () => {
   return session;
 };
 
-/** Semua halaman aplikasi mewajibkan Authenticator (TOTP) sudah aktif. */
+/** Rute aplikasi memerlukan login. Pengguna dapat mengaktifkan/mematikan 2FA dari Profil akun. */
 const needTotpEnrollment = async () => {
-  const session = await needLogin();
-  if (session.authenticatorEnabled === false) return session;
-  if (!session.totpEnabled) throw redirect({ to: "/2fa" });
-  return session;
+  return needLogin();
 };
 
 /** Halaman setup 2FA hanya untuk akun yang belum mengaktifkan Authenticator. */
