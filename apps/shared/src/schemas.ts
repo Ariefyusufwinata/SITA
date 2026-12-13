@@ -72,6 +72,16 @@ export const proposeTopicSchema = z.object({
 });
 export type ProposeTopicInput = z.infer<typeof proposeTopicSchema>;
 
+export const topicDraftAnalyzeSchema = z.object({
+  title: z.string().trim().min(5, "Judul topik minimal 5 karakter").max(300, "Judul topik maksimal 300 karakter"),
+  description: z.string().trim().max(5000, "Deskripsi maksimal 5000 karakter").optional().default(""),
+  focusArea: z.string().trim().max(100, "Bidang fokus maksimal 100 karakter").optional().default(""),
+  lecturerId: z.string().uuid("Dosen pembimbing tidak valid").optional().or(z.literal("")),
+  useAi: z.boolean().optional().default(false),
+});
+
+export type TopicDraftAnalyzeInput = z.infer<typeof topicDraftAnalyzeSchema>;
+
 export const topicProposalDecisionSchema = z.object({
   decision: z.enum(["DISETUJUI", "DITOLAK"]),
 });

@@ -120,8 +120,8 @@ export function verifyTotpCode(
   const currentStep = Math.floor(nowMs / (TOTP_PERIOD_SEC * 1000));
   const inputBuf = Buffer.from(cleaned, "utf8");
 
-  // Toleransi pergeseran jam ±1 window (30 detik) dengan perbandingan waktu-konstan
-  for (const offset of [0, -1, 1]) {
+  // Toleransi pergeseran jam ±2 window (60 detik) dengan perbandingan waktu-konstan
+  for (const offset of [0, -1, 1, -2, 2]) {
     const candidateStep = currentStep + offset;
     const expected = computeTotpAtStep(secretBase32, candidateStep);
     const expectedBuf = Buffer.from(expected, "utf8");
@@ -139,7 +139,7 @@ export function verifyTotpCode(
 
 export function buildOtpAuthUri(opts: { accountLabel: string; secretBase32: string; issuer?: string }): string {
   const issuer = opts.issuer ?? "SITA";
-  const label = encodeURIComponent(`${issuer}:${opts.accountLabel}`);
+  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(opts.accountLabel)}`;
   const params = new URLSearchParams({
     secret: opts.secretBase32,
     issuer,

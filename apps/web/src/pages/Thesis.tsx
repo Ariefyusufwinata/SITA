@@ -22,10 +22,10 @@ const PAGE_SIZE = 10;
 
 const STAGE_BADGE: Record<string, string> = {
   PROPOSAL: "bg-slate-100 text-slate-700",
-  PEMANTAUAN: "bg-blue-100 text-blue-800",
-  SEMINAR: "bg-amber-100 text-amber-800",
-  SIDANG_AKHIR: "bg-purple-100 text-purple-800",
-  LULUS: "bg-emerald-100 text-emerald-800",
+  PEMANTAUAN: "bg-blue-600 text-white",
+  SEMINAR: "bg-amber-600 text-white",
+  SIDANG_AKHIR: "bg-purple-600 text-white",
+  LULUS: "bg-emerald-600 text-white",
 };
 
 function ThesisCard({ t }: { t: T }) {
@@ -56,9 +56,9 @@ function ThesisCard({ t }: { t: T }) {
                 key={s}
                 className={cn(
                   "rounded-md border px-3 py-2.5 text-center text-xs sm:text-sm transition-all",
-                  idx !== -1 && i < idx && "bg-emerald-50 border-emerald-200 text-emerald-800 font-medium",
+                  idx !== -1 && i < idx && "bg-emerald-600 border-emerald-600 text-white font-medium",
                   i === idx && "bg-primary border-primary text-primary-foreground font-semibold shadow-xs",
-                  (idx === -1 || i > idx) && "border-border text-muted-foreground bg-muted/20"
+                  (idx === -1 || i > idx) && "border-border text-muted-foreground bg-slate-50"
                 )}
               >
                 {THESIS_STAGE_LABELS[s]}
@@ -96,7 +96,7 @@ function ThesisCard({ t }: { t: T }) {
           </CardHeader>
           <CardContent className="p-4 sm:p-5 pt-2 flex flex-col gap-3">
             {t.supervisors.map((s) => (
-              <div key={s.lecturerId} className="rounded-md border border-border p-3 bg-muted/20 text-xs sm:text-sm">
+              <div key={s.lecturerId} className="rounded-md border border-border p-3 bg-slate-50 text-xs sm:text-sm">
                 <div className="font-semibold text-foreground">{s.name}</div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
                   <span className="font-medium text-primary">{s.type.replace("_", " ")}</span> · NIP {s.nip}
@@ -207,7 +207,7 @@ export function ThesisPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-y border-border bg-muted/60 text-muted-foreground text-xs uppercase tracking-wider font-semibold">
+                  <tr className="border-y border-border bg-muted text-muted-foreground text-xs uppercase tracking-wider font-semibold">
                     <th className="py-2.5 px-4">Mahasiswa</th>
                     <th className="py-2.5 px-4">Judul Tesis</th>
                     <th className="py-2.5 px-4 whitespace-nowrap">Tahap</th>
@@ -227,7 +227,7 @@ export function ThesisPage() {
                       <tr
                         key={t.id}
                         onClick={() => setSelectedThesis(t)}
-                        className="hover:bg-muted/30 cursor-pointer transition-colors"
+                        className="hover:bg-slate-50 cursor-pointer transition-colors"
                       >
                         <td className="py-3 px-4 align-top whitespace-nowrap">
                           <div className="font-semibold text-foreground">{t.student.name}</div>
@@ -332,7 +332,7 @@ export function ThesisPage() {
                 <X size={18} />
               </Button>
             </div>
-            <div className="flex-1 overflow-auto p-4 sm:p-5 bg-muted/20">
+            <div className="flex-1 overflow-auto p-4 sm:p-5 bg-slate-50">
               <ThesisCard t={selectedThesis} />
             </div>
           </div>

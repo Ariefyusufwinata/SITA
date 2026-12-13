@@ -120,14 +120,14 @@ function Inner({
       </div>
 
       {existing?.status === "PERLU_REVISI" && revisiEval && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3.5 sm:p-4 text-xs sm:text-sm">
+        <div className="rounded-lg border border-border border-l-4 border-l-rose-600 bg-white p-3.5 sm:p-4 text-xs sm:text-sm">
           <div className="font-semibold text-rose-800">Catatan pembimbing ({revisiEval.lecturerName}) — perlu revisi</div>
           <p className="mt-1 text-rose-900 leading-relaxed">{revisiEval.comments}</p>
         </div>
       )}
 
       {existing?.status === "MENUNGGU_VALIDASI" && existing.totalSupervisors > 1 && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3.5 sm:p-4 text-xs sm:text-sm">
+        <div className="rounded-lg border border-border border-l-4 border-l-amber-600 bg-white p-3.5 sm:p-4 text-xs sm:text-sm">
           <div className="font-semibold text-amber-900">
             Status Validasi: {existing.approvedCount} dari {existing.totalSupervisors} Dosen Pembimbing Menyetujui
           </div>
@@ -138,7 +138,7 @@ function Inner({
       )}
 
       {!editable && (
-        <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs sm:text-sm text-muted-foreground">
+        <div className="rounded-lg border border-border bg-slate-50 p-3 text-xs sm:text-sm text-muted-foreground">
           Logbook ini berstatus <span className="font-medium text-foreground">{LOGBOOK_STATUS_LABELS[existing.status as keyof typeof LOGBOOK_STATUS_LABELS]}</span> dan terkunci dari perubahan.
         </div>
       )}
@@ -215,7 +215,7 @@ function Inner({
                   {v.evaluations?.length > 0 ? (
                     <div className="mt-2 space-y-1.5">
                       {v.evaluations.map((ev: any) => (
-                        <div key={ev.id} className="rounded-lg bg-muted/40 p-2.5 text-xs text-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <div key={ev.id} className="rounded-lg bg-slate-50 p-2.5 text-xs text-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                           <div>
                             <span className="font-semibold text-foreground">{ev.lecturerName}: </span>
                             {ev.decision === "DISETUJUI" ? (

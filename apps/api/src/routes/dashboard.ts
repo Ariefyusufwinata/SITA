@@ -1,15 +1,23 @@
 import { Hono } from "hono";
+import { zValidator } from "@hono/zod-validator";
+import { z } from "zod";
 import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db, schema as s } from "../db";
-import { authenticate } from "../middleware/auth";
+import { authenticate, requireRole } from "../middleware/auth";
 import {
   activeThesisOfStudent,
+  audit,
+  clientIp,
   isStaffRole,
   lecturerOf,
   semesterTarget,
   studentOf,
   type Env,
 } from "../lib";
+
+const quotaUpdateSchema = z.object({
+  quota: z.number().int("Batas maksimal harus bilangan bulat").min(1, "Minimal 1 mahasiswa").max(50, "Maksimal 50 mahasiswa"),
+});
 
 export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async (c) => {
   const u = c.get("user");
@@ -18,6 +26,26 @@ export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async 
   let scopeLabel = "Ringkasan peran";
   let thesisData: any = null;
   let lecturerData: any = null;
+  let supervisorAnalytics: {
+    totalLecturers: number;
+    overloadCount: number;
+    fullCount: number;
+    availableCount: number;
+    totalActiveSupervisees: number;
+    averageLoad: number;
+    lecturers: Array<{
+      id: string;
+      name: string;
+      nip: string;
+      expertise: string | null;
+      activeSupervisees: number;
+      maxQuota: number;
+      utilizationPercent: number;
+      overloadBy: number;
+      status: "OVERLOAD" | "PENUH" | "TERSEDIA";
+      students: Array<{ name: string; nim: string; stage: string }>;
+    }>;
+  } | null = null;
   const stageDistribution: Record<string, number> = {
     PROPOSAL: 0,
     PEMANTAUAN: 0,
@@ -138,6 +166,69 @@ export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async 
         stageDistribution[th.stage]++;
       }
     });
+
+    if (u.role === "KEPALA_PRODI" || u.role === "ADMIN_PRODI" || u.role === "ADMIN_TI") {
+      const [allLecturers, allActiveAssignments] = await Promise.all([
+        db.query.lecturers.findMany({
+          with: { user: true },
+        }),
+        db.query.supervisorAssignments.findMany({
+          where: eq(s.supervisorAssignments.active, true),
+          with: {
+            thesis: {
+              with: {
+                student: { with: { user: true } },
+              },
+            },
+          },
+        }),
+      ]);
+
+      const lecturerRows = allLecturers
+        .map((lec) => {
+          const mine = allActiveAssignments.filter((a) => a.lecturerId === lec.id);
+          const activeSupervisees = mine.length;
+          const maxQuota = lec.quota ?? 5;
+          const overloadBy = Math.max(0, activeSupervisees - maxQuota);
+          const status: "OVERLOAD" | "PENUH" | "TERSEDIA" =
+            activeSupervisees > maxQuota ? "OVERLOAD" : activeSupervisees === maxQuota ? "PENUH" : "TERSEDIA";
+          const utilizationPercent = maxQuota > 0 ? Math.round((activeSupervisees / maxQuota) * 100) : 0;
+
+          return {
+            id: lec.id,
+            name: lec.user.name,
+            nip: lec.nip,
+            expertise: lec.expertise,
+            activeSupervisees,
+            maxQuota,
+            utilizationPercent,
+            overloadBy,
+            status,
+            students: mine.map((m) => ({
+              name: m.thesis?.student?.user?.name ?? "-",
+              nim: m.thesis?.student?.nim ?? "-",
+              stage: m.thesis?.stage ?? "-",
+            })),
+          };
+        })
+        .sort((a, b) => {
+          if (b.overloadBy !== a.overloadBy) return b.overloadBy - a.overloadBy;
+          if (b.utilizationPercent !== a.utilizationPercent) return b.utilizationPercent - a.utilizationPercent;
+          return b.activeSupervisees - a.activeSupervisees;
+        });
+
+      const totalActiveSupervisees = lecturerRows.reduce((acc, r) => acc + r.activeSupervisees, 0);
+      supervisorAnalytics = {
+        totalLecturers: lecturerRows.length,
+        overloadCount: lecturerRows.filter((r) => r.status === "OVERLOAD").length,
+        fullCount: lecturerRows.filter((r) => r.status === "PENUH").length,
+        availableCount: lecturerRows.filter((r) => r.status === "TERSEDIA").length,
+        totalActiveSupervisees,
+        averageLoad:
+          lecturerRows.length > 0 ? Math.round((totalActiveSupervisees / lecturerRows.length) * 10) / 10 : 0,
+        lecturers: lecturerRows,
+      };
+    }
   }
 
   const rows = await db
@@ -173,6 +264,7 @@ export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async 
     percent: Math.min(100, Math.round((counts.disetujui / target) * 100)),
     thesis: thesisData,
     lecturer: lecturerData,
+    supervisorAnalytics,
     stageDistribution,
     tasks: tasks.map((t) => ({
       id: t.id,
@@ -183,4 +275,49 @@ export const dashboardRoutes = new Hono<Env>().use(authenticate).get("/", async 
       nim: t.thesis.student.nim,
     })),
   });
-});
+})
+  .put(
+    "/supervisors/:lecturerId/quota",
+    requireRole("KEPALA_PRODI", "ADMIN_PRODI", "ADMIN_TI"),
+    zValidator("json", quotaUpdateSchema),
+    async (c) => {
+      const ip = clientIp(c);
+      const u = c.get("user");
+      const lecturerId = c.req.param("lecturerId");
+      const { quota } = c.req.valid("json");
+
+      const existing = await db.query.lecturers.findFirst({
+        where: eq(s.lecturers.id, lecturerId),
+        with: { user: true },
+      });
+      if (!existing) return c.json({ error: "Data dosen tidak ditemukan" }, 404);
+
+      await db.update(s.lecturers).set({ quota }).where(eq(s.lecturers.id, lecturerId));
+
+      await audit(u.sub, "UPDATE_SUPERVISOR_QUOTA", "lecturer", lecturerId, {
+        lecturerName: existing.user.name,
+        oldQuota: existing.quota,
+        newQuota: quota,
+      }, ip);
+
+      return c.json({ ok: true, lecturerId, quota });
+    }
+  )
+  .put(
+    "/supervisors/bulk-quota",
+    requireRole("KEPALA_PRODI", "ADMIN_PRODI", "ADMIN_TI"),
+    zValidator("json", quotaUpdateSchema),
+    async (c) => {
+      const ip = clientIp(c);
+      const u = c.get("user");
+      const { quota } = c.req.valid("json");
+
+      await db.update(s.lecturers).set({ quota });
+
+      await audit(u.sub, "BULK_UPDATE_SUPERVISOR_QUOTA", "lecturer", undefined, {
+        newQuota: quota,
+      }, ip);
+
+      return c.json({ ok: true, quota });
+    }
+  );

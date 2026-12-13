@@ -4,15 +4,15 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:ring-offset-1 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 focus-visible:ring-offset-1 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
-        outline: "border border-border bg-card text-foreground shadow-2xs hover:bg-muted/70 hover:border-slate-300",
-        secondary: "bg-muted text-foreground hover:bg-slate-200/70",
+        default: "bg-primary text-primary-foreground shadow-xs hover:bg-red-800",
+        outline: "border border-border bg-card text-foreground shadow-2xs hover:bg-muted hover:border-slate-300",
+        secondary: "bg-muted text-foreground hover:bg-slate-200",
         success: "bg-emerald-600 text-white shadow-xs hover:bg-emerald-700",
-        destructive: "bg-destructive text-white shadow-xs hover:bg-destructive/90",
+        destructive: "bg-destructive text-white shadow-xs hover:bg-red-700",
         ghost: "text-foreground hover:bg-muted",
       },
       size: {
@@ -41,7 +41,7 @@ Button.displayName = "Button";
 
 export const Card = ({ className, ...p }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn("rounded-xl border border-border/90 bg-card shadow-xs", className)}
+    className={cn("rounded-xl border border-border bg-card shadow-xs", className)}
     {...p}
   />
 );
@@ -59,7 +59,7 @@ export const CardContent = ({ className, ...p }: React.HTMLAttributes<HTMLDivEle
 );
 
 const field =
-  "w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/70 outline-none transition-colors hover:border-slate-300 focus:border-primary/70 focus:ring-2 focus:ring-primary/15 disabled:cursor-not-allowed disabled:bg-muted/50 disabled:opacity-60";
+  "w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-slate-400 outline-none transition-colors hover:border-slate-300 focus:border-primary focus:ring-2 focus:ring-red-200 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60";
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...p }, ref) => <input ref={ref} className={cn(field, className)} {...p} />,
@@ -93,11 +93,11 @@ export function Progress({ value, className }: { value: number; className?: stri
 }
 
 const badgeColors: Record<string, string> = {
-  DRAFT: "bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200",
-  MENUNGGU_VALIDASI: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200",
-  DISETUJUI: "bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200",
-  PERLU_REVISI: "bg-rose-50 text-rose-800 ring-1 ring-inset ring-rose-200",
-  DIBATALKAN: "bg-slate-100 text-slate-500 ring-1 ring-inset ring-slate-200 line-through",
+  DRAFT: "bg-slate-600 text-white",
+  MENUNGGU_VALIDASI: "bg-amber-600 text-white",
+  DISETUJUI: "bg-emerald-600 text-white",
+  PERLU_REVISI: "bg-rose-600 text-white",
+  DIBATALKAN: "bg-slate-500 text-white line-through",
 };
 
 export const StatusBadge = ({ status, label }: { status: string; label: string }) => (

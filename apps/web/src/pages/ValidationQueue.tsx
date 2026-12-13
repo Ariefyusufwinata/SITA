@@ -26,7 +26,7 @@ export function ValidationQueuePage() {
           <CardHeader className="p-4 sm:p-5 pb-2">
             <CardTitle className="text-base sm:text-lg flex items-center justify-between">
               <span>Menunggu Validasi</span>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-600 text-white">
                 {data.length}
               </span>
             </CardTitle>
@@ -43,8 +43,8 @@ export function ValidationQueuePage() {
                     onClick={() => setSelectedId(l.id)}
                     className={`w-full cursor-pointer rounded-lg border p-3 text-left transition-all ${
                       l.id === selectedId
-                        ? "border-primary bg-red-50/50 shadow-xs"
-                        : "border-border hover:bg-muted/40"
+                        ? "border-primary border-l-4 border-l-primary bg-white shadow-xs"
+                        : "border-border hover:bg-slate-50"
                     }`}
                   >
                     <div className="font-semibold text-xs sm:text-sm text-foreground line-clamp-1">{l.topic}</div>
@@ -53,7 +53,7 @@ export function ValidationQueuePage() {
                     </div>
                     {l.totalSupervisors > 1 && (
                       <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
-                        <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
+                        <span className="rounded-full bg-amber-600 px-2 py-0.5 font-medium text-white">
                           {l.approvedCount}/{l.totalSupervisors} Pembimbing Menyetujui
                         </span>
                       </div>
@@ -161,7 +161,7 @@ function EvaluationPanel({
       <CardContent className="p-4 sm:p-5 pt-2 flex flex-col gap-4">
         {/* Status Validasi Tim Pembimbing */}
         {item.supervisors && item.supervisors.length > 1 && (
-          <div className="rounded-lg bg-amber-50/70 border border-amber-200 p-3 text-xs text-amber-900">
+          <div className="rounded-lg bg-white border border-border border-l-4 border-l-amber-600 p-3 text-xs text-amber-900">
             <div className="font-semibold flex items-center justify-between">
               <span>Status Validasi Tim Pembimbing:</span>
               <span className="font-mono bg-white px-2 py-0.5 rounded border border-amber-300">
@@ -186,7 +186,7 @@ function EvaluationPanel({
         )}
 
         {/* Info Detail Ringkasan Bimbingan */}
-        <dl className="grid gap-2.5 rounded-lg bg-muted/30 border border-border p-3.5 text-xs sm:text-sm">
+        <dl className="grid gap-2.5 rounded-lg bg-slate-50 border border-border p-3.5 text-xs sm:text-sm">
           <div>
             <dt className="font-semibold text-foreground">Progres yang Dicapai:</dt>
             <dd className="text-muted-foreground mt-0.5 leading-relaxed">{item.progress}</dd>

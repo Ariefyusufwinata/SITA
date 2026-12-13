@@ -153,7 +153,7 @@ export function RoleSwitchAuthModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-3 sm:p-4"
       onClick={() => {
         if (!submitting && !required) onClose();
       }}
@@ -163,9 +163,9 @@ export function RoleSwitchAuthModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Modal */}
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-border/70">
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-border">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-white">
               {mode === "setup" ? <QrCode size={20} /> : <ShieldCheck size={20} />}
             </div>
             <div>
@@ -204,7 +204,7 @@ export function RoleSwitchAuthModal({
         </div>
 
         {errorMsg && (
-          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 font-medium">
+          <div className="mt-3 rounded-lg border border-border border-l-4 border-l-red-600 bg-white px-3.5 py-2.5 text-xs text-red-700 font-medium">
             {errorMsg}
           </div>
         )}
@@ -213,11 +213,11 @@ export function RoleSwitchAuthModal({
         {mode === "setup" && (
           <form onSubmit={handleVerifySetupSubmit} className="mt-4 flex flex-col gap-4">
             {required && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800">
+              <div className="rounded-lg border border-border border-l-4 border-l-amber-600 bg-white px-3.5 py-2.5 text-xs font-medium text-amber-800">
                 Authenticator 2FA wajib diaktifkan terlebih dahulu sebelum Anda dapat melanjutkan.
               </div>
             )}
-            <div className="rounded-xl bg-muted/30 border border-border p-3 text-xs text-muted-foreground leading-relaxed">
+            <div className="rounded-xl bg-slate-50 border border-border p-3 text-xs text-muted-foreground leading-relaxed">
               <ol className="list-decimal pl-4 space-y-1">
                 <li>
                   Buka ekstensi browser <strong className="text-foreground">Authenticator</strong>, klik ikon{" "}
@@ -244,7 +244,7 @@ export function RoleSwitchAuthModal({
                 </div>
 
                 {/* Kunci Manual Base32 */}
-                <div className="w-full rounded-lg border border-border bg-muted/20 px-3 py-2">
+                <div className="w-full rounded-lg border border-border bg-slate-50 px-3 py-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
                       <KeyRound size={12} /> Kunci Manual ({setupData.accountLabel}):

@@ -57,9 +57,15 @@ setInterval(() => {
 }, 5 * 60 * 1000).unref?.();
 
 function isSecureRequest(c: Context): boolean {
-  if (process.env.NODE_ENV === "production") return true;
-  const proto = c.req.header("x-forwarded-proto");
-  return proto === "https";
+  const forwardedProto = c.req.header("x-forwarded-proto");
+  if (forwardedProto) {
+    return forwardedProto.split(",")[0]?.trim().toLowerCase() === "https";
+  }
+  try {
+    return new URL(c.req.url).protocol === "https:";
+  } catch {
+    return process.env.NODE_ENV === "production";
+  }
 }
 
 export function revokeAccessToken(jti?: string, exp?: number): void {

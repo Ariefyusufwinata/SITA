@@ -12,6 +12,7 @@ import { LogbookFormPage } from "./pages/LogbookForm";
 import { ValidationQueuePage } from "./pages/ValidationQueue";
 import { SeminarPage } from "./pages/Seminar";
 import { DocumentsPage } from "./pages/Documents";
+import { CyraPage } from "./pages/Cyra";
 
 type Role = (typeof ROLE_CODES)[number];
 
@@ -63,11 +64,12 @@ const logbookEdit = createRoute({ getParentRoute: () => shell, path: "/logbook/$
 const queue = createRoute({ getParentRoute: () => shell, path: "/validasi", beforeLoad: needRole("PEMBIMBING", "KOORDINATOR", "KEPALA_PRODI"), component: ValidationQueuePage });
 const seminar = createRoute({ getParentRoute: () => shell, path: "/seminar", component: SeminarPage });
 const documents = createRoute({ getParentRoute: () => shell, path: "/dokumen", component: DocumentsPage });
+const cyra = createRoute({ getParentRoute: () => shell, path: "/cyra", component: CyraPage });
 
 const routeTree = root.addChildren([
   login,
   totpSetup,
-  shell.addChildren([index, topics, thesis, logbooks, logbookNew, logbookEdit, queue, seminar, documents]),
+  shell.addChildren([index, topics, thesis, logbooks, logbookNew, logbookEdit, queue, seminar, documents, cyra]),
 ]);
 export const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }

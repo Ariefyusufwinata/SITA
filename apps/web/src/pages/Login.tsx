@@ -190,7 +190,7 @@ export function LoginPage() {
               {users.isLoading && <p className="text-xs text-muted-foreground">Memuat akun…</p>}
               {users.error && <p className="text-xs text-destructive">Gagal memuat akun.</p>}
               {users.data?.map((u) => (
-                <div key={u.id} className="rounded-lg border border-border p-2.5 bg-muted/30">
+                <div key={u.id} className="rounded-lg border border-border p-2.5 bg-slate-50">
                   <div className="text-xs font-semibold text-foreground">{u.name}</div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">
                     <span className="font-mono text-primary font-semibold">{u.username}</span>

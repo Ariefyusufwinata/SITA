@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, ClipboardCheck, Compass, FileCode2, GraduationCap, LayoutDashboard, LogOut, Presentation, X } from "lucide-react";
+import { BookOpen, Bot, ClipboardCheck, Compass, FileCode2, GraduationCap, LayoutDashboard, LogOut, Presentation, X } from "lucide-react";
 import { ROLE_LABELS, type ROLE_CODES } from "@sita/shared";
 import { auth, client, unwrap } from "@/lib/api";
 import { Button } from "./ui";
@@ -54,6 +54,7 @@ export function Layout() {
     { to: "/validasi", label: "Antrean Bimbingan", icon: ClipboardCheck, show: role === "PEMBIMBING" || role === "KOORDINATOR" || role === "KEPALA_PRODI" || isSuperAdmin },
     { to: "/seminar", label: role === "MAHASISWA" ? "Seminar Proposal" : role === "PENGUJI" ? "Penilaian Seminar" : "Seminar Proposal", icon: Presentation, show: true },
     { to: "/dokumen", label: "Dokumen", icon: FileCode2, show: true },
+    { to: "/cyra", label: "Tanya CYRA", icon: Bot, show: true },
   ] as const;
 
   const handleLogout = async () => {
@@ -87,7 +88,7 @@ export function Layout() {
         </nav>
 
         {role && (
-          <div className="mt-4 pt-3 border-t border-border/70 px-2">
+          <div className="mt-4 pt-3 border-t border-border px-2">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Peran Aktif</div>
             <div className="text-xs font-semibold text-foreground mt-0.5 truncate">
               {ROLE_LABELS[role] ?? role}
@@ -104,7 +105,7 @@ export function Layout() {
         aria-hidden={!mobileMenuOpen}
       >
         <div
-          className={`fixed inset-0 bg-black/40 backdrop-blur-xs transition-opacity duration-300 ease-out ${
+          className={`fixed inset-0 bg-black/40 transition-opacity duration-300 ease-out ${
             mobileMenuOpen ? "opacity-100" : "opacity-0"
           }`}
           onClick={() => setMobileMenuOpen(false)}
@@ -159,7 +160,7 @@ export function Layout() {
       {/* Main Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Responsive Sticky Header */}
-        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between border-b border-border/80 bg-card/95 backdrop-blur-xs px-3.5 sm:px-6">
+        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between border-b border-border bg-card px-3.5 sm:px-6">
           <div className="flex items-center gap-2.5">
             <Button
               variant="ghost"

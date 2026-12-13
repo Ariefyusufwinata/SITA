@@ -11,7 +11,7 @@ import {
   rpcGatewayHandler,
   setRpcDispatcher,
 } from "./middleware/payloadCrypto";
-import { getTrustedOriginList } from "./middleware/rateLimit";
+import { isTrustedOrigin } from "./middleware/rateLimit";
 import type { Env } from "./lib";
 import { authRoutes } from "./routes/auth";
 import { dashboardRoutes } from "./routes/dashboard";
@@ -22,6 +22,7 @@ import { notificationRoutes } from "./routes/notifications";
 import { topicRoutes } from "./routes/topics";
 import { seminarRoutes } from "./routes/seminars";
 import { documentRoutes } from "./routes/documents";
+import { chatRoutes } from "./routes/chat";
 
 const isProd = process.env.NODE_ENV === "production";
 const swaggerPublic = !isProd || process.env.ENABLE_SWAGGER === "true";
@@ -49,10 +50,9 @@ const app = new Hono()
   .use(
     "/api/*",
     cors({
-      origin: (origin) => {
+      origin: (origin, c) => {
         if (!origin) return null;
-        const allowed = getTrustedOriginList();
-        return allowed.includes(origin) ? origin : null;
+        return isTrustedOrigin(c, origin) ? origin : null;
       },
       credentials: true,
       allowHeaders: ["Authorization", "Content-Type", "X-Requested-With"],
@@ -82,7 +82,8 @@ const app = new Hono()
   .route("/api/notifications", notificationRoutes)
   .route("/api/topics", topicRoutes)
   .route("/api/seminars", seminarRoutes)
-  .route("/api/documents", documentRoutes);
+  .route("/api/documents", documentRoutes)
+  .route("/api/chat", chatRoutes);
 
 // Dispatcher in-process: gateway /api/_rpc meneruskan request ke route Hono asli
 // tanpa keluar dari proses (mirip SSR / Server Actions).

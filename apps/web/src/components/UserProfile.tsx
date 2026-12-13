@@ -74,12 +74,12 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={`flex items-center gap-2 rounded-lg border border-border/80 bg-white p-1 sm:px-2.5 sm:py-1.5 hover:bg-muted/50 hover:border-border transition-all cursor-pointer shadow-2xs ${
-          open ? "ring-2 ring-primary/20 border-primary" : ""
+        className={`flex items-center gap-2 rounded-lg border border-border bg-white p-1 sm:px-2.5 sm:py-1.5 hover:bg-muted hover:border-border transition-all cursor-pointer shadow-2xs ${
+          open ? "ring-2 ring-red-200 border-primary" : ""
         }`}
         title="Klik untuk membuka menu profil, Authenticator 2FA, & ganti peran"
       >
-        <div className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary font-bold text-xs sm:text-sm">
+        <div className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-primary text-white font-bold text-xs sm:text-sm">
           {initials}
         </div>
         <div className="hidden sm:flex flex-col text-left leading-tight max-w-[130px] lg:max-w-[160px]">
@@ -93,7 +93,7 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
 
       {open && (
         <div className="absolute right-0 top-full mt-2 w-72 sm:w-80 rounded-xl border border-border bg-white p-4 shadow-xl z-50 animate-in fade-in zoom-in-95 duration-150">
-          <div className="flex items-center gap-3 pb-3 border-b border-border/70">
+          <div className="flex items-center gap-3 pb-3 border-b border-border">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-xs">
               {initials}
             </div>
@@ -111,11 +111,11 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
           </div>
 
           {authenticatorEnabled && (
-            <div className="py-2.5 border-b border-border/70">
+            <div className="py-2.5 border-b border-border">
             <button
               type="button"
               onClick={handleOpenAuthenticatorSetup}
-              className="flex w-full items-center justify-between rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-xs hover:bg-muted/60 transition-colors cursor-pointer"
+              className="flex w-full items-center justify-between rounded-lg border border-border bg-slate-50 px-3 py-2 text-xs hover:bg-muted transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2 font-medium text-foreground">
                 {totpEnabled ? (
@@ -126,11 +126,11 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
                 <span>Authenticator Role</span>
               </div>
               {totpEnabled ? (
-                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
                   Aktif
                 </span>
               ) : (
-                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white">
                   Scan QR
                 </span>
               )}
@@ -170,7 +170,7 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
                     </div>
 
                     {isCurrent ? (
-                      <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded font-semibold shrink-0">Aktif</span>
+                      <span className="text-[10px] bg-red-800 px-2 py-0.5 rounded font-semibold shrink-0">Aktif</span>
                     ) : (
                       <span className="text-[11px] text-primary font-semibold hover:underline shrink-0">{authenticatorEnabled ? "Pilih (OTP)" : "Pilih"}</span>
                     )}
@@ -180,7 +180,7 @@ export function UserProfile({ onLogout }: { onLogout: () => void }) {
             </div>
           </div>
 
-          <div className="pt-2.5 border-t border-border/70">
+          <div className="pt-2.5 border-t border-border">
             <Button
               variant="destructive"
               className="w-full justify-center gap-2 text-xs font-semibold bg-red-600 hover:bg-red-700 active:bg-red-800 text-white shadow-sm cursor-pointer py-2 rounded-lg transition-colors"

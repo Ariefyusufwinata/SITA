@@ -23,14 +23,14 @@ export function NotificationBell() {
       </Button>
       {open && (
         <div className="fixed sm:absolute inset-x-2 sm:inset-x-auto sm:right-0 top-16 sm:top-auto sm:mt-2 z-50 w-auto sm:w-80 md:w-96 rounded-lg border border-border bg-white shadow-xl">
-          <div className="flex items-center justify-between border-b border-border px-4 py-2.5 bg-muted/30">
+          <div className="flex items-center justify-between border-b border-border px-4 py-2.5 bg-slate-50">
             <span className="text-sm font-semibold">Notifikasi</span>
             <button className="text-xs text-primary font-medium hover:underline" onClick={() => readAll.mutate()}>Tandai semua dibaca</button>
           </div>
           <ul className="max-h-[60vh] sm:max-h-96 overflow-y-auto divide-y divide-border">
             {data?.items.length === 0 && <li className="p-4 text-sm text-center text-muted-foreground">Belum ada notifikasi.</li>}
             {data?.items.map((n) => (
-              <li key={n.id} className={cn("cursor-pointer px-4 py-3 text-sm transition-colors hover:bg-muted/50", !n.read && "bg-red-50/50")}
+              <li key={n.id} className={cn("cursor-pointer px-4 py-3 text-sm transition-colors hover:bg-muted", !n.read && "bg-white border-l-4 border-l-primary")}
                 onClick={() => { readOne.mutate(n.id); setOpen(false); nav({ to: n.eventType === "LOGBOOK_SUBMITTED" ? "/validasi" : "/logbook" }); }}>
                 <div className="font-medium text-foreground">{n.title}</div>
                 <div className="text-xs sm:text-sm text-muted-foreground line-clamp-2 mt-0.5">{n.message}</div>

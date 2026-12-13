@@ -60,9 +60,9 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
         disabled={!hasMultipleRoles}
         className={`inline-flex items-center justify-between gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all shadow-2xs ${
           hasMultipleRoles
-            ? "border-red-200 bg-red-50/90 text-red-900 hover:bg-red-100 hover:border-red-300 cursor-pointer"
-            : "border-border bg-muted/40 text-muted-foreground cursor-default"
-        } ${fullWidth ? "w-full" : ""} ${open ? "ring-2 ring-primary/20 border-primary" : ""}`}
+            ? "border-border border-l-4 border-l-red-600 bg-white text-red-900 hover:bg-red-100 hover:border-red-300 cursor-pointer"
+            : "border-border bg-slate-50 text-muted-foreground cursor-default"
+        } ${fullWidth ? "w-full" : ""} ${open ? "ring-2 ring-red-200 border-primary" : ""}`}
         title={
           hasMultipleRoles
             ? authenticatorEnabled
@@ -113,7 +113,7 @@ export function RoleSwitcher({ fullWidth }: { fullWidth?: boolean }) {
                   </div>
 
                   {isCurrent ? (
-                    <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-semibold">Aktif</span>
+                    <span className="text-[10px] bg-red-800 px-2 py-0.5 rounded-full font-semibold">Aktif</span>
                   ) : (
                     <span className="text-[11px] text-primary font-semibold hover:underline">{authenticatorEnabled ? "OTP ➜" : "Pilih"}</span>
                   )}

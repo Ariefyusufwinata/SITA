@@ -67,21 +67,21 @@ function roleLabel(code: string): string {
 
 function statusBadge(sem: any): { text: string; cls: string } {
   if (sem.status === "SELESAI") {
-    return { text: `Selesai (${sem.outcome ?? "LULUS"})`, cls: "bg-emerald-100 text-emerald-800" };
+    return { text: `Selesai (${sem.outcome ?? "LULUS"})`, cls: "bg-emerald-600 text-white" };
   }
   if (sem.status === "MENUNGGU_PENUGASAN") {
-    return { text: "Menunggu Penugasan Penguji", cls: "bg-amber-100 text-amber-800" };
+    return { text: "Menunggu Penugasan Penguji", cls: "bg-amber-600 text-white" };
   }
   return {
     text: `Dijadwalkan (${sem.evaluationsCount}/${sem.evaluationsRequired} Penilai)`,
-    cls: "bg-blue-100 text-blue-800",
+    cls: "bg-blue-600 text-white",
   };
 }
 
 function ScheduleAndTeamCard({ sem }: { sem: any }) {
   const supervisorIds = new Set((sem.supervisors ?? []).map((s: any) => s.lecturerId));
   return (
-    <div className="rounded-lg border border-border p-3.5 bg-muted/15 space-y-3">
+    <div className="rounded-lg border border-border p-3.5 bg-slate-50 space-y-3">
       <div className="grid gap-2.5 sm:grid-cols-2">
         <div className="flex items-start gap-2">
           <Calendar size={15} className="text-primary shrink-0 mt-0.5" />
@@ -103,7 +103,7 @@ function ScheduleAndTeamCard({ sem }: { sem: any }) {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 pt-2 border-t border-border/70">
+      <div className="grid gap-3 sm:grid-cols-2 pt-2 border-t border-border">
         <div>
           <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1 mb-1.5">
             <Users size={12} /> Dosen Penguji
@@ -119,7 +119,7 @@ function ScheduleAndTeamCard({ sem }: { sem: any }) {
                     <div className="text-[10px] text-muted-foreground">{roleLabel(ex.examinerRole)}</div>
                   </div>
                   <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded ${
-                    ex.evaluated ? "bg-emerald-100 text-emerald-800" : "bg-muted text-muted-foreground"
+                    ex.evaluated ? "bg-emerald-600 text-white" : "bg-muted text-muted-foreground"
                   }`}>
                     {ex.evaluated ? "Sudah Nilai" : "Menunggu"}
                   </span>
@@ -144,7 +144,7 @@ function ScheduleAndTeamCard({ sem }: { sem: any }) {
                     <div className="text-[10px] text-muted-foreground">{roleLabel(sp.supervisorType)}</div>
                   </div>
                   <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded ${
-                    sp.evaluated ? "bg-emerald-100 text-emerald-800" : "bg-muted text-muted-foreground"
+                    sp.evaluated ? "bg-emerald-600 text-white" : "bg-muted text-muted-foreground"
                   }`}>
                     {sp.evaluated ? "Sudah Nilai" : "Menunggu"}
                   </span>
@@ -500,7 +500,7 @@ export function SeminarPage() {
     <div className="flex flex-col gap-5 sm:gap-6 w-full max-w-6xl mx-auto">
       <div>
         <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-primary/10 text-primary">
+          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-primary text-white">
             Seminar Proposal
           </span>
         </div>
@@ -520,11 +520,11 @@ export function SeminarPage() {
               <CardTitle className="text-base sm:text-lg flex items-center justify-between">
                 <span>Persyaratan Menuju Seminar</span>
                 {eligibility.data?.eligible ? (
-                  <span className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-600 text-white">
                     <CheckCircle2 size={14} /> Memenuhi Syarat (≥ 4 Bimbingan)
                   </span>
                 ) : (
-                  <span className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-600 text-white">
                     <Clock size={14} /> Belum Memenuhi Syarat (&lt; 4 Bimbingan)
                   </span>
                 )}
@@ -532,7 +532,7 @@ export function SeminarPage() {
             </CardHeader>
             <CardContent className="p-4 sm:p-5 pt-2">
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-lg border border-border p-3.5 bg-muted/20">
+                <div className="rounded-lg border border-border p-3.5 bg-slate-50">
                   <div className="text-xs text-muted-foreground">Progres Bimbingan Disetujui</div>
                   <div className="text-lg font-bold text-foreground mt-1 flex items-baseline gap-1.5">
                     <span className={eligibility.data?.eligible ? "text-emerald-700 font-extrabold" : "text-amber-700 font-extrabold"}>
@@ -547,13 +547,13 @@ export function SeminarPage() {
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-border p-3.5 bg-muted/20">
+                <div className="rounded-lg border border-border p-3.5 bg-slate-50">
                   <div className="text-xs text-muted-foreground">Status Proposal Thesis</div>
                   <div className="text-sm font-semibold text-foreground mt-1">
                     {eligibility.data?.thesis?.title ?? "Judul Tesis Belum Terdaftar"}
                   </div>
                   <div className="mt-1.5 flex items-center gap-2">
-                    <span className="text-[10px] font-medium bg-primary/10 text-primary px-2 py-0.5 rounded">
+                    <span className="text-[10px] font-medium bg-primary text-white px-2 py-0.5 rounded">
                       Tahap: {eligibility.data?.thesis?.stage ?? "PROPOSAL"}
                     </span>
                   </div>
@@ -563,7 +563,7 @@ export function SeminarPage() {
           </Card>
 
           {seminarTemplates.length > 0 && (
-            <Card className="border-emerald-200/80 bg-emerald-50/20">
+            <Card className="border-border border-l-4 border-l-emerald-600 bg-white">
               <CardHeader className="p-4 pb-2">
                 <CardTitle className="text-sm sm:text-base flex items-center gap-2">
                   <FileText size={16} className="text-emerald-600" />
@@ -614,7 +614,7 @@ export function SeminarPage() {
               <CardContent className="p-4 sm:p-5 pt-2 flex flex-col gap-4">
                 <ScheduleAndTeamCard sem={mySeminar.data} />
 
-                <div className="rounded-lg border border-border p-3.5 bg-muted/10 space-y-3">
+                <div className="rounded-lg border border-border p-3.5 bg-slate-50 space-y-3">
                   {mySeminar.data.proposalDocumentUrl && (
                     <div>
                       <span className="text-xs text-muted-foreground block">Tautan Dokumen Proposal Thesis:</span>
@@ -639,7 +639,7 @@ export function SeminarPage() {
                   )}
 
                   {/* Daftar Multi-File Lampiran Seminar (Mahasiswa) */}
-                  <div className={mySeminar.data.proposalDocumentUrl ? "pt-2 border-t border-border/70" : ""}>
+                  <div className={mySeminar.data.proposalDocumentUrl ? "pt-2 border-t border-border" : ""}>
                     <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
                       <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                         <Paperclip size={13} className="text-primary" />
@@ -677,7 +677,7 @@ export function SeminarPage() {
                     </div>
 
                     {fileError && (
-                      <div className="mb-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                      <div className="mb-2 rounded border border-border border-l-4 border-l-red-600 bg-white px-3 py-2 text-xs text-red-700">
                         {fileError}
                       </div>
                     )}
@@ -752,7 +752,7 @@ export function SeminarPage() {
                   </div>
 
                   {mySeminar.data.presentationNotes && (
-                    <div className="pt-2 border-t border-border/70">
+                    <div className="pt-2 border-t border-border">
                       <span className="text-xs text-muted-foreground block">Catatan Tambahan:</span>
                       <p className="text-xs text-foreground mt-0.5">{mySeminar.data.presentationNotes}</p>
                     </div>
@@ -775,29 +775,29 @@ export function SeminarPage() {
                     <div className="grid gap-3 sm:grid-cols-2">
                       {mySeminar.data.evaluations.map((ev: any) => (
                         <div key={ev.id} className="rounded-lg border border-border p-3.5 bg-white shadow-2xs">
-                          <div className="flex items-center justify-between pb-2 border-b border-border/70">
+                          <div className="flex items-center justify-between pb-2 border-b border-border">
                             <div>
                               <div className="text-xs font-bold text-foreground">{ev.examinerName}</div>
                               <div className="text-[10px] text-muted-foreground">{roleLabel(ev.examinerRole)}</div>
                             </div>
                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                              ev.decision === "LULUS" ? "bg-emerald-100 text-emerald-800" :
-                              ev.decision === "LULUS_DENGAN_REVISI" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800"
+                              ev.decision === "LULUS" ? "bg-emerald-600 text-white" :
+                              ev.decision === "LULUS_DENGAN_REVISI" ? "bg-amber-600 text-white" : "bg-red-600 text-white"
                             }`}>
                               {ev.decision}
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-3 gap-2 py-2 text-center text-xs border-b border-border/70">
-                            <div className="p-1 rounded bg-muted/30">
+                          <div className="grid grid-cols-3 gap-2 py-2 text-center text-xs border-b border-border">
+                            <div className="p-1 rounded bg-slate-50">
                               <div className="text-[10px] text-muted-foreground">Teori</div>
                               <div className="font-bold text-foreground">{ev.theoryMasteryScore} / 5</div>
                             </div>
-                            <div className="p-1 rounded bg-muted/30">
+                            <div className="p-1 rounded bg-slate-50">
                               <div className="text-[10px] text-muted-foreground">Metodologi</div>
                               <div className="font-bold text-foreground">{ev.methodologyScore} / 5</div>
                             </div>
-                            <div className="p-1 rounded bg-muted/30">
+                            <div className="p-1 rounded bg-slate-50">
                               <div className="text-[10px] text-muted-foreground">Penulisan</div>
                               <div className="font-bold text-foreground">{ev.writingQualityScore} / 5</div>
                             </div>
@@ -823,7 +823,7 @@ export function SeminarPage() {
               </CardHeader>
               <CardContent className="p-4 sm:p-5 pt-2">
                 {!eligibility.data?.eligible ? (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-900 flex items-start gap-3">
+                  <div className="rounded-lg border border-border border-l-4 border-l-amber-600 bg-white p-4 text-xs text-amber-900 flex items-start gap-3">
                     <Info size={18} className="shrink-0 text-amber-700 mt-0.5" />
                     <div>
                       <span className="font-bold block">Pendaftaran Seminar Belum Dibuka untuk Akun Anda</span>
@@ -852,7 +852,7 @@ export function SeminarPage() {
                         Pilih satu atau beberapa berkas sekaligus (Proposal PDF, Slide PPTX, Lampiran DOCX/XLSX/Gambar, maks. 25 MB per berkas).
                       </p>
 
-                      <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3.5">
+                      <div className="rounded-lg border border-dashed border-border bg-slate-50 p-3.5">
                         <input
                           ref={submitFileInputRef}
                           type="file"
@@ -973,7 +973,7 @@ export function SeminarPage() {
             <CardHeader className="p-4 sm:p-5 pb-2">
               <CardTitle className="text-base sm:text-lg flex items-center justify-between">
                 <span>Daftar Pengajuan Seminar</span>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary text-white">
                   {allSeminars.data?.length ?? 0}
                 </span>
               </CardTitle>
@@ -994,8 +994,8 @@ export function SeminarPage() {
                       onClick={() => setSelectedSeminarId(sem.id)}
                       className={`w-full cursor-pointer rounded-lg border p-3 text-left transition-all ${
                         sem.id === selectedSeminarId
-                          ? "border-primary bg-primary/5 shadow-2xs"
-                          : "border-border hover:bg-muted/40"
+                          ? "border-primary border-l-4 border-l-primary bg-white shadow-2xs"
+                          : "border-border hover:bg-slate-50"
                       }`}
                     >
                       <div className="text-xs font-bold text-foreground line-clamp-1">{sem.thesisTitle}</div>
@@ -1047,7 +1047,7 @@ export function SeminarPage() {
 
                     <ScheduleAndTeamCard sem={selectedSeminar} />
 
-                    <div className="rounded-lg border border-border p-3 bg-muted/20 space-y-2.5">
+                    <div className="rounded-lg border border-border p-3 bg-slate-50 space-y-2.5">
                       {selectedSeminar.proposalDocumentUrl && (
                         <div>
                           <span className="text-xs text-muted-foreground block font-medium">Tautan Dokumen Proposal:</span>
@@ -1071,7 +1071,7 @@ export function SeminarPage() {
                         </div>
                       )}
 
-                      <div className={selectedSeminar.proposalDocumentUrl ? "pt-2 border-t border-border/70" : ""}>
+                      <div className={selectedSeminar.proposalDocumentUrl ? "pt-2 border-t border-border" : ""}>
                         <span className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-2">
                           <Paperclip size={13} className="text-primary" />
                           Berkas Lampiran Seminar ({selectedSeminar.documents?.length ?? 0})
@@ -1141,8 +1141,8 @@ export function SeminarPage() {
                               <div className="flex items-center justify-between font-bold">
                                 <span>{ev.examinerName} ({roleLabel(ev.examinerRole)})</span>
                                 <span className={`px-2 py-0.5 rounded text-[10px] ${
-                                  ev.decision === "LULUS" ? "bg-emerald-100 text-emerald-800" :
-                                  ev.decision === "LULUS_DENGAN_REVISI" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800"
+                                  ev.decision === "LULUS" ? "bg-emerald-600 text-white" :
+                                  ev.decision === "LULUS_DENGAN_REVISI" ? "bg-amber-600 text-white" : "bg-red-600 text-white"
                                 }`}>
                                   {ev.decision}
                                 </span>
@@ -1268,7 +1268,7 @@ export function SeminarPage() {
 
                 {/* Form Penilaian Dosen Pembimbing & Penguji */}
                 {selectedSeminar.status === "MENUNGGU_PENUGASAN" ? (
-                  <Card className="shadow-xs border-amber-200 bg-amber-50/50">
+                  <Card className="shadow-xs border-border border-l-4 border-l-amber-600 bg-white">
                     <CardContent className="p-4 text-xs text-amber-900 flex items-start gap-2.5">
                       <Info size={16} className="shrink-0 text-amber-700 mt-0.5" />
                       <div>
@@ -1444,7 +1444,7 @@ export function SeminarPage() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto bg-muted/30 p-3 sm:p-4 flex items-center justify-center">
+            <div className="flex-1 overflow-auto bg-slate-50 p-3 sm:p-4 flex items-center justify-center">
               {previewState.kind === "pdf" && previewState.objectUrl && (
                 <iframe
                   src={previewState.objectUrl}

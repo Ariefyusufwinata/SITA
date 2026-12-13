@@ -1,11 +1,35 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Clock, Compass, Plus, Trash2, Edit2, UserCheck, Search, BookOpen, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  BarChart3,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Clock,
+  Compass,
+  Copy,
+  Cpu,
+  Edit2,
+  ExternalLink,
+  Globe,
+  Loader2,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  Wrench,
+  X,
+  XCircle,
+} from "lucide-react";
 import { apiFetch, client, unwrap } from "@/lib/api";
 import { fmtDateTime } from "@/lib/utils";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Textarea } from "@/components/ui";
 import { useMe } from "@/components/Layout";
+import { InlineCyraBox } from "@/components/InlineCyraBox";
+import { RichText } from "@/components/RichText";
 
 type Topic = {
   id: string;
@@ -47,6 +71,90 @@ interface PendingProposal {
   proposedAt: string;
 }
 
+interface CrawledReference {
+  title: string;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  doi: string | null;
+  url: string;
+  citedByCount: number | null;
+  source: "OpenAlex" | "Crossref" | "arXiv";
+  citationText: string;
+}
+
+interface TopicAnalysisResult {
+  analyzedAt: string;
+  subject: {
+    topicId: string | null;
+    title: string;
+    focusArea: string;
+    lecturerName: string | null;
+    lecturerExpertise: string | null;
+  };
+  readinessScore: number;
+  readinessLabel: "Siap Diajukan" | "Layak dengan Catatan" | "Perlu Penyempurnaan";
+  scoreBreakdown: {
+    structureScore: number;
+    uniquenessScore: number;
+    supervisorFitScore: number;
+    literatureScore: number;
+  };
+  structureAudit: {
+    hasProblemSignal: boolean;
+    hasMethodSignal: boolean;
+    hasObjectSignal: boolean;
+    hasEvaluationSignal: boolean;
+    titleWordCount: number;
+    descriptionWordCount: number;
+  };
+  supervisorFit: {
+    expertiseMatchPercent: number;
+    matchedKeywords: string[];
+    topicQuotaRemaining: number | null;
+    supervisorQuotaRemaining: number | null;
+    isQuotaAvailable: boolean | null;
+  };
+  uniqueness: {
+    maxSimilarityPercent: number;
+    uniquenessLabel: "Sangat Unik" | "Cukup Unik" | "Perlu Diferensiasi";
+    similarWorks: Array<{
+      id: string;
+      title: string;
+      kind: "THESIS" | "TOPIC";
+      statusLabel: string;
+      ownerOrLecturer: string;
+      similarityPercent: number;
+    }>;
+  };
+  strengths: string[];
+  gaps: string[];
+  recommendations: string[];
+  requiredSkills: string[];
+  requiredDevices: Array<{
+    name: string;
+    spec: string;
+    reason: string;
+  }>;
+  aiReview?: {
+    enabled: boolean;
+    model: string;
+    summary: string;
+    error?: string;
+  } | null;
+  crawler: {
+    status: "OK" | "PARTIAL" | "OFFLINE";
+    queryUsed: string;
+    sources: Array<{
+      name: "OpenAlex" | "Crossref" | "arXiv";
+      ok: boolean;
+      count: number;
+      note?: string;
+    }>;
+    references: CrawledReference[];
+  };
+}
+
 export function TopicsPage() {
   const { data: me } = useMe();
   const qc = useQueryClient();
@@ -57,6 +165,16 @@ export function TopicsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTopic, setEditingTopic] = useState<Topic | null>(null);
   const [activeTab, setActiveTab] = useState<"catalog" | "propose">("catalog");
+  const [analysisModalOpen, setAnalysisModalOpen] = useState(false);
+  const [analysisResult, setAnalysisResult] = useState<TopicAnalysisResult | null>(null);
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [copiedCitationIdx, setCopiedCitationIdx] = useState<number | null>(null);
+  const [lastDraftPayload, setLastDraftPayload] = useState<{
+    title: string;
+    description: string;
+    focusArea: string;
+    lecturerId: string;
+  } | null>(null);
 
   // Form State Topik Admin / Dosen
   const [formTitle, setFormTitle] = useState("");
@@ -227,6 +345,76 @@ export function TopicsPage() {
     },
   });
 
+  // Mutasi: Analisa 1-Klik Topik Katalog + Crawl Referensi (+ Opsional AI)
+  const analyzeTopicMutation = useMutation({
+    mutationFn: async (v: { topicId: string; useAi?: boolean }) => {
+      setAnalyzingId(v.topicId);
+      const res = await apiFetch(`/api/topics/${v.topicId}/analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ useAi: Boolean(v.useAi) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Gagal menganalisa topik");
+      return data as TopicAnalysisResult;
+    },
+    onSuccess: (data) => {
+      setAnalysisResult(data);
+      setCopiedCitationIdx(null);
+      setAnalysisModalOpen(true);
+    },
+    onError: (err: Error) => {
+      alert(`Gagal analisa: ${err.message}`);
+    },
+    onSettled: () => {
+      setAnalyzingId(null);
+    },
+  });
+
+  // Mutasi: Analisa 1-Klik Draft Topik Mandiri (+ Opsional AI)
+  const analyzeDraftMutation = useMutation({
+    mutationFn: async (payload: {
+      title: string;
+      description: string;
+      focusArea: string;
+      lecturerId: string;
+      useAi?: boolean;
+    }) => {
+      setAnalyzingId("draft");
+      setLastDraftPayload({
+        title: payload.title,
+        description: payload.description,
+        focusArea: payload.focusArea,
+        lecturerId: payload.lecturerId,
+      });
+      const res = await apiFetch("/api/topics/analyze-draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Gagal menganalisa draft topik");
+      return data as TopicAnalysisResult;
+    },
+    onSuccess: (data) => {
+      setAnalysisResult(data);
+      setCopiedCitationIdx(null);
+      setAnalysisModalOpen(true);
+    },
+    onError: (err: Error) => {
+      alert(`Gagal analisa draft: ${err.message}`);
+    },
+    onSettled: () => {
+      setAnalyzingId(null);
+    },
+  });
+
+  const handleCopyCitation = (text: string, idx: number) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedCitationIdx(idx);
+    setTimeout(() => setCopiedCitationIdx((curr) => (curr === idx ? null : curr)), 2000);
+  };
+
   const openCreateModal = () => {
     setEditingTopic(null);
     setFormTitle("");
@@ -293,7 +481,7 @@ export function TopicsPage() {
 
       {/* Panel Persetujuan Topik Mandiri untuk Dosen / Pengelola Prodi */}
       {!isStudent && canManage && pendingProposals.length > 0 && (
-        <Card className="shadow-xs border-amber-300 bg-amber-50/40">
+        <Card className="shadow-xs border-border border-l-4 border-l-amber-600 bg-white">
           <CardHeader className="p-4 pb-2">
             <CardTitle className="text-sm sm:text-base flex items-center gap-2 text-amber-900">
               <Clock size={17} className="text-amber-700" />
@@ -317,7 +505,7 @@ export function TopicsPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-xs h-8 border-rose-200 text-rose-700 hover:bg-rose-50"
+                    className="text-xs h-8 border-rose-600 text-rose-700 hover:bg-rose-600 hover:text-white"
                     disabled={decideProposalMutation.isPending}
                     onClick={() => {
                       if (confirm(`Tolak pengajuan topik mandiri "${p.title}" dari ${p.studentName}?`)) {
@@ -348,7 +536,7 @@ export function TopicsPage() {
 
       {/* Status Pengajuan Mandiri Mahasiswa yang Sedang Menunggu Persetujuan */}
       {isStudent && myPendingProposal && (
-        <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-3.5 sm:p-4 text-xs sm:text-sm">
+        <div className="rounded-lg border border-border border-l-4 border-l-amber-600 bg-white p-3.5 sm:p-4 text-xs sm:text-sm">
           <div className="font-semibold text-amber-900 flex items-center gap-1.5">
             <Clock size={16} /> Pengajuan Topik Mandiri Menunggu Persetujuan Dosen Pembimbing
           </div>
@@ -366,11 +554,10 @@ export function TopicsPage() {
           <button
             type="button"
             onClick={() => setActiveTab("catalog")}
-            className={`pb-2.5 px-3 text-xs sm:text-sm font-semibold border-b-2 transition-all cursor-pointer ${
-              activeTab === "catalog"
+            className={`pb-2.5 px-3 text-xs sm:text-sm font-semibold border-b-2 transition-all cursor-pointer ${activeTab === "catalog"
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
+              }`}
           >
             Katalog Topic Shopping
           </button>
@@ -383,11 +570,10 @@ export function TopicsPage() {
                 if (firstAvailable) setPropLecturerId(firstAvailable.id);
               }
             }}
-            className={`pb-2.5 px-3 text-xs sm:text-sm font-semibold border-b-2 transition-all cursor-pointer ${
-              activeTab === "propose"
+            className={`pb-2.5 px-3 text-xs sm:text-sm font-semibold border-b-2 transition-all cursor-pointer ${activeTab === "propose"
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
+              }`}
           >
             Ajukan Topik Mandiri ke Dosen Pembimbing
           </button>
@@ -405,7 +591,7 @@ export function TopicsPage() {
           </CardHeader>
           <CardContent className="p-4 sm:p-5 pt-2">
             {hasActiveTopic ? (
-              <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-xs sm:text-sm text-foreground">
+              <div className="rounded-lg border border-border border-l-4 border-l-primary bg-white p-4 text-xs sm:text-sm text-foreground">
                 <span className="font-bold text-primary block mb-1">Anda Sudah Memiliki Topik Tugas Akhir Aktif</span>
                 Judul: <strong>"{myThesis?.title}"</strong>
                 <p className="text-muted-foreground mt-1">
@@ -413,10 +599,10 @@ export function TopicsPage() {
                 </p>
               </div>
             ) : hasPendingProposal ? (
-              <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-4 text-xs sm:text-sm text-amber-900">
-                <span className="font-bold block mb-1">Pengajuan Topik Mandiri Anda Sedang Ditinjau</span>
+              <div className="rounded-lg border border-border border-l-4 border-l-amber-600 bg-white p-4 text-xs sm:text-sm text-foreground">
+                <span className="font-bold text-amber-700 block mb-1">Pengajuan Topik Mandiri Anda Sedang Ditinjau</span>
                 Judul: <strong>"{myPendingProposal?.title}"</strong> (Calon Pembimbing: {myPendingProposal?.lecturerName}).
-                <p className="mt-1 text-amber-800">
+                <p className="mt-1 text-muted-foreground">
                   Silakan tunggu persetujuan dosen pembimbing sebelum mengajukan topik lainnya.
                 </p>
               </div>
@@ -493,9 +679,35 @@ export function TopicsPage() {
                   />
                 </div>
 
-                <Button type="submit" className="w-full sm:w-auto self-start mt-1" disabled={proposeMutation.isPending}>
-                  {proposeMutation.isPending ? "Mengajukan Topik…" : "Ajukan Topik ke Dosen Pembimbing"}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2.5 mt-1">
+                  <Button type="submit" className="w-full sm:w-auto" disabled={proposeMutation.isPending}>
+                    {proposeMutation.isPending ? "Mengajukan Topik…" : "Ajukan Topik ke Dosen Pembimbing"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full sm:w-auto"
+                    disabled={analyzingId === "draft" || propTitle.trim().length < 5}
+                    onClick={() =>
+                      analyzeDraftMutation.mutate({
+                        title: propTitle,
+                        description: propDesc,
+                        focusArea: propFocus,
+                        lecturerId: propLecturerId,
+                      })
+                    }
+                  >
+                    {analyzingId === "draft" ? (
+                      <>
+                        <Loader2 size={14} className="mr-1.5 animate-spin" /> Menganalisa & Crawl…
+                      </>
+                    ) : (
+                      <>
+                        <BarChart3 size={14} className="mr-1.5" /> Analisa Draft & Referensi
+                      </>
+                    )}
+                  </Button>
+                </div>
               </form>
             )}
           </CardContent>
@@ -533,7 +745,7 @@ export function TopicsPage() {
 
           {/* Status Mahasiswa saat ini */}
           {isStudent && myThesis && (
-            <div className="rounded-lg border border-primary/20 bg-primary/5 p-3.5 sm:p-4 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="rounded-lg border border-border border-l-4 border-l-primary bg-white p-3.5 sm:p-4 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="font-semibold text-primary flex items-center gap-1.5">
                   <BookOpen size={16} /> Topik & Dosen Pembimbing Anda Saat Ini:
@@ -566,20 +778,19 @@ export function TopicsPage() {
                   canDelete || (isPureSupervisor && Boolean(me?.nip && topic.lecturer.nip === me.nip));
 
                 return (
-                  <Card key={topic.id} className="flex flex-col justify-between shadow-xs border-border hover:border-primary/40 transition-all">
+                  <Card key={topic.id} className="flex flex-col justify-between shadow-xs border-border hover:border-red-300 transition-all">
                     <CardHeader className="p-4 sm:p-5 pb-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-primary/10 text-primary">
+                        <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-primary text-white">
                           {topic.focusArea}
                         </span>
                         <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                            isFull
-                              ? "bg-rose-100 text-rose-800"
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${isFull
+                              ? "bg-rose-600 text-white"
                               : topic.taken > 0
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-emerald-100 text-emerald-800"
-                          }`}
+                                ? "bg-amber-600 text-white"
+                                : "bg-emerald-600 text-white"
+                            }`}
                         >
                           {isFull ? "Kuota Penuh" : `Sisa Kuota: ${remainingQuota} dari ${topic.quota}`}
                         </span>
@@ -594,7 +805,7 @@ export function TopicsPage() {
                         {topic.description}
                       </p>
 
-                      <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs">
+                      <div className="rounded-lg border border-border bg-slate-50 p-3 text-xs">
                         <div className="font-semibold text-foreground flex items-center gap-1.5">
                           <UserCheck size={14} className="text-primary" /> {topic.lecturer.name}
                         </div>
@@ -606,62 +817,83 @@ export function TopicsPage() {
                         )}
                       </div>
 
-                      <div className="pt-2 border-t border-border flex items-center justify-between gap-2">
+                      <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] text-muted-foreground">{topic.term}</span>
 
-                        {isStudent && (
-                          <div>
-                            {isCurrentTopic ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-                                <Check size={14} /> Topik Aktif Anda
-                              </span>
-                            ) : hasActiveTopic || hasPendingProposal ? null : (
-                              <Button
-                                size="sm"
-                                disabled={isFull || selectMutation.isPending}
-                                onClick={() => {
-                                  if (confirm(`Pilih topik "${topic.title}" dan tetapkan ${topic.lecturer.name} sebagai Pembimbing 1?`)) {
-                                    selectMutation.mutate(topic.id);
-                                  }
-                                }}
-                                className="text-xs h-8 px-3"
-                              >
-                                {isFull ? "Penuh" : "Pilih Topik Ini"}
-                              </Button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="text-xs h-8 px-2.5"
+                            disabled={analyzingId === topic.id}
+                            onClick={() => analyzeTopicMutation.mutate({ topicId: topic.id, useAi: false })}
+                          >
+                            {analyzingId === topic.id ? (
+                              <>
+                                <Loader2 size={13} className="mr-1 animate-spin" /> Analisa…
+                              </>
+                            ) : (
+                              <>
+                                <BarChart3 size={13} className="mr-1 text-primary" /> Analisa
+                              </>
                             )}
-                          </div>
-                        )}
+                          </Button>
 
-                        {canManage && (
-                          <div className="flex items-center gap-1.5">
-                            {canEditThis && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="text-xs h-8 px-2.5"
-                                onClick={() => openEditModal(topic)}
-                              >
-                                <Edit2 size={13} className="mr-1" /> Edit
-                              </Button>
-                            )}
-                            {canDelete && (
-                              <Button
-                                variant="destructive"
-                                size="sm"
-                                className="text-xs h-8 px-2.5"
-                                disabled={topic.taken > 0}
-                                title={topic.taken > 0 ? "Topik yang sudah diambil mahasiswa tidak dapat dihapus" : "Hapus topik"}
-                                onClick={() => {
-                                  if (confirm(`Hapus topik "${topic.title}"?`)) {
-                                    deleteMutation.mutate(topic.id);
-                                  }
-                                }}
-                              >
-                                <Trash2 size={13} />
-                              </Button>
-                            )}
-                          </div>
-                        )}
+                          {isStudent && (
+                            <>
+                              {isCurrentTopic ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-white bg-emerald-600 px-2.5 py-1 rounded-md">
+                                  <Check size={14} /> Topik Aktif Anda
+                                </span>
+                              ) : hasActiveTopic || hasPendingProposal ? null : (
+                                <Button
+                                  size="sm"
+                                  disabled={isFull || selectMutation.isPending}
+                                  onClick={() => {
+                                    if (confirm(`Pilih topik "${topic.title}" dan tetapkan ${topic.lecturer.name} sebagai Pembimbing 1?`)) {
+                                      selectMutation.mutate(topic.id);
+                                    }
+                                  }}
+                                  className="text-xs h-8 px-3"
+                                >
+                                  {isFull ? "Penuh" : "Pilih Topik Ini"}
+                                </Button>
+                              )}
+                            </>
+                          )}
+
+                          {canManage && (
+                            <>
+                              {canEditThis && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="text-xs h-8 px-2.5"
+                                  onClick={() => openEditModal(topic)}
+                                >
+                                  <Edit2 size={13} className="mr-1" /> Edit
+                                </Button>
+                              )}
+                              {canDelete && (
+                                <Button
+                                  variant="destructive"
+                                  size="sm"
+                                  className="text-xs h-8 px-2.5"
+                                  disabled={topic.taken > 0}
+                                  title={topic.taken > 0 ? "Topik yang sudah diambil mahasiswa tidak dapat dihapus" : "Hapus topik"}
+                                  onClick={() => {
+                                    if (confirm(`Hapus topik "${topic.title}"?`)) {
+                                      deleteMutation.mutate(topic.id);
+                                    }
+                                  }}
+                                >
+                                  <Trash2 size={13} />
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </div>
                     </CardContent>
                   </Card>
@@ -674,7 +906,7 @@ export function TopicsPage() {
 
       {/* Modal Tambah / Edit Topik */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
           <div className="relative w-full max-w-lg rounded-xl border border-border bg-white p-5 sm:p-6 shadow-2xl">
             <h2 className="text-base sm:text-lg font-bold text-foreground">
               {editingTopic ? "Edit Topik Riset" : "Tambah Topik Riset Baru"}
@@ -772,6 +1004,362 @@ export function TopicsPage() {
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Hasil Analisa Topik & Crawl Referensi Akademik */}
+      {analysisModalOpen && analysisResult && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/40">
+          <div className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-border bg-white p-5 sm:p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-border">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-primary text-white">
+                    <BarChart3 size={12} /> Analisa Topik Otomatis
+                  </span>
+                  <span
+                    className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${analysisResult.readinessScore >= 75
+                        ? "bg-emerald-600 text-white"
+                        : analysisResult.readinessScore >= 55
+                          ? "bg-amber-600 text-white"
+                          : "bg-rose-600 text-white"
+                      }`}
+                  >
+                    Skor {analysisResult.readinessScore}/100 — {analysisResult.readinessLabel}
+                  </span>
+                </div>
+                <h2 className="text-base sm:text-lg font-bold text-foreground leading-snug">
+                  {analysisResult.subject.title}
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Bidang: {analysisResult.subject.focusArea}
+                  {analysisResult.subject.lecturerName ? ` • Pembimbing: ${analysisResult.subject.lecturerName}` : ""}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 w-8 p-0 shrink-0"
+                onClick={() => setAnalysisModalOpen(false)}
+              >
+                <X size={16} />
+              </Button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {/* Breakdown 4 komponen skor */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="rounded-lg border border-border bg-slate-50 p-2.5">
+                  <div className="text-[11px] text-muted-foreground">Struktur Riset</div>
+                  <div className="text-sm font-bold text-foreground mt-0.5">
+                    {analysisResult.scoreBreakdown.structureScore} / 40
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-slate-50 p-2.5">
+                  <div className="text-[11px] text-muted-foreground">Kebaruan Internal</div>
+                  <div className="text-sm font-bold text-foreground mt-0.5">
+                    {analysisResult.scoreBreakdown.uniquenessScore} / 25
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-slate-50 p-2.5">
+                  <div className="text-[11px] text-muted-foreground">Kecocokan Dosen</div>
+                  <div className="text-sm font-bold text-foreground mt-0.5">
+                    {analysisResult.scoreBreakdown.supervisorFitScore} / 20
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-slate-50 p-2.5">
+                  <div className="text-[11px] text-muted-foreground">Dukungan Literatur</div>
+                  <div className="text-sm font-bold text-foreground mt-0.5">
+                    {analysisResult.scoreBreakdown.literatureScore} / 15
+                  </div>
+                </div>
+              </div>
+
+              {/* Audit Struktur Akademik */}
+              <div className="rounded-lg border border-border p-3">
+                <div className="text-xs font-semibold text-foreground mb-2">
+                  Audit Elemen Proposal ({analysisResult.structureAudit.titleWordCount} kata judul •{" "}
+                  {analysisResult.structureAudit.descriptionWordCount} kata deskripsi)
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {[
+                    { label: "Masalah / Ancaman", ok: analysisResult.structureAudit.hasProblemSignal },
+                    { label: "Metode / Pendekatan", ok: analysisResult.structureAudit.hasMethodSignal },
+                    { label: "Objek / Platform", ok: analysisResult.structureAudit.hasObjectSignal },
+                    { label: "Metrik Evaluasi", ok: analysisResult.structureAudit.hasEvaluationSignal },
+                  ].map((item) => (
+                    <span
+                      key={item.label}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${item.ok
+                          ? "bg-emerald-600 text-white"
+                          : "bg-amber-600 text-white"
+                        }`}
+                    >
+                      {item.ok ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
+                      {item.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Kekuatan, Catatan & Rekomendasi */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-border border-l-4 border-l-emerald-600 bg-white p-3">
+                  <div className="text-xs font-semibold text-emerald-700 mb-1.5">Poin Kuat</div>
+                  {analysisResult.strengths.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">Belum ada poin kuat menonjol.</p>
+                  ) : (
+                    <ul className="space-y-1 text-xs text-foreground list-disc pl-4">
+                      {analysisResult.strengths.map((st, idx) => (
+                        <li key={idx}>{st}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-border border-l-4 border-l-amber-600 bg-white p-3">
+                  <div className="text-xs font-semibold text-amber-700 mb-1.5">Catatan & Rekomendasi</div>
+                  {analysisResult.gaps.length === 0 && analysisResult.recommendations.length === 0 ? (
+                    <p className="text-xs text-emerald-700 font-medium">Struktur topik sudah lengkap dan siap diajukan.</p>
+                  ) : (
+                    <ul className="space-y-1 text-xs text-foreground list-disc pl-4">
+                      {analysisResult.gaps.map((g, idx) => (
+                        <li key={`g-${idx}`}>{g}</li>
+                      ))}
+                      {analysisResult.recommendations.map((r, idx) => (
+                        <li key={`r-${idx}`} className="font-medium">
+                          {r}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {/* Kemampuan & Perangkat yang Dibutuhkan */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-border border-l-4 border-l-slate-700 bg-white p-3">
+                  <div className="text-xs font-semibold text-foreground flex items-center gap-1.5 mb-2">
+                    <Wrench size={14} className="text-slate-700" /> Saran Kemampuan yang Dibutuhkan
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {analysisResult.requiredSkills.map((skill, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex rounded-md bg-slate-700 text-white px-2.5 py-1 text-[11px] font-medium"
+                      >
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border border-l-4 border-l-blue-600 bg-white p-3">
+                  <div className="text-xs font-semibold text-blue-700 flex items-center gap-1.5 mb-2">
+                    <Cpu size={14} className="text-blue-600" /> Saran Kebutuhan Pendukung
+                  </div>
+                  <div className="space-y-2">
+                    {analysisResult.requiredDevices.map((dev, idx) => (
+                      <div key={idx} className="rounded-md border border-border bg-slate-50 px-2.5 py-2 text-xs">
+                        <div className="font-semibold text-foreground">{dev.name}</div>
+                        <div className="text-[11px] font-medium text-blue-700 mt-0.5">{dev.spec}</div>
+                        <div className="text-[11px] text-muted-foreground mt-0.5">{dev.reason}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Uji Kemiripan Internal Database */}
+              <div className="rounded-lg border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <div className="text-xs font-semibold text-foreground">
+                    Cek Kemiripan Internal (Tesis & Topik Prodi)
+                  </div>
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    Status: <strong className="text-foreground">{analysisResult.uniqueness.uniquenessLabel}</strong>{" "}
+                    (maks. {analysisResult.uniqueness.maxSimilarityPercent}%)
+                  </span>
+                </div>
+                {analysisResult.uniqueness.similarWorks.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    Tidak ditemukan judul tesis atau topik aktif dengan kemiripan signifikan.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 mt-2">
+                    {analysisResult.uniqueness.similarWorks.map((sim) => (
+                      <div
+                        key={sim.id}
+                        className="flex items-center justify-between gap-2 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-foreground block truncate">{sim.title}</span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {sim.kind === "THESIS" ? "Tesis Mahasiswa" : "Topik Katalog"} • {sim.ownerOrLecturer} (
+                            {sim.statusLabel})
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-semibold text-primary">{sim.similarityPercent}% mirip</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Hasil Crawl Referensi Ilmiah */}
+              <div className="rounded-lg border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <Globe size={14} className="text-primary" /> Referensi Ilmiah Terverifikasi ({analysisResult.crawler.references.length} ditemukan)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {analysisResult.crawler.sources.map((src) => (
+                      <span
+                        key={src.name}
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${src.ok
+                            ? "bg-emerald-600 text-white"
+                            : "bg-slate-600 text-white"
+                          }`}
+                      >
+                        {src.name}: {src.ok ? `${src.count} hasil` : "offline"}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground mb-2.5">
+                  Kata kunci crawl: <code className="bg-muted px-1 py-0.5 rounded">{analysisResult.crawler.queryUsed}</code>
+                </p>
+
+                {analysisResult.crawler.references.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    {analysisResult.crawler.status === "OFFLINE"
+                      ? "Crawler tidak dapat menjangkau API jurnal eksternal saat ini. Analisa lokal tetap valid."
+                      : "Belum ada referensi jurnal yang cocok dengan kata kunci tersebut."}
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                    {analysisResult.crawler.references.map((ref, idx) => (
+                      <div key={idx} className="rounded-lg border border-border bg-slate-50 p-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <a
+                            href={ref.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-semibold text-primary hover:underline leading-snug inline-flex items-start gap-1"
+                          >
+                            <span>{ref.title}</span>
+                            <ExternalLink size={12} className="shrink-0 mt-0.5" />
+                          </a>
+                          <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                            {ref.source}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground mt-1">
+                          {ref.authors.length > 0 ? ref.authors.join(", ") : "Penulis tidak tercantum"}
+                          {ref.year ? ` (${ref.year})` : ""}
+                          {ref.venue ? ` • ${ref.venue}` : ""}
+                          {ref.citedByCount !== null ? ` • Sitasi: ${ref.citedByCount}` : ""}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mt-2 pt-1.5 border-t border-border">
+                          <span className="text-[11px] text-muted-foreground truncate">
+                            {ref.doi ? `DOI: ${ref.doi}` : ref.url}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => handleCopyCitation(ref.citationText, idx)}
+                          >
+                            {copiedCitationIdx === idx ? (
+                              <>
+                                <Check size={11} className="mr-1 text-emerald-600" /> Tersalin
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={11} className="mr-1" /> Salin Sitasi
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Analisa Lanjutan (jika diaktifkan) */}
+            {analysisResult.aiReview && (
+              <div className="mt-4 rounded-lg border border-border border-l-4 border-l-primary bg-white p-3.5">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="text-xs font-semibold text-primary flex items-center gap-1.5">
+                    <Sparkles size={14} /> Ulasan Mendalam Topik
+                  </div>
+                </div>
+                {analysisResult.aiReview.enabled ? (
+                  <RichText text={analysisResult.aiReview.summary} className="text-xs text-foreground" />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {analysisResult.aiReview.error ?? "Layanan analisa lanjutan sedang tidak tersedia."}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Tanya CYRA terkait analisa topik ini */}
+            <div className="mt-4">
+              <InlineCyraBox
+                resetKey={`${analysisResult.subject.title}-${analysisResult.analyzedAt}`}
+                contextSummary={[
+                  `Topik: "${analysisResult.subject.title}" (${analysisResult.subject.focusArea})`,
+                  `Skor Kesiapan: ${analysisResult.readinessScore}/100 (${analysisResult.readinessLabel})`,
+                  `Kemiripan Internal Maks: ${analysisResult.uniqueness.maxSimilarityPercent}%`,
+                  `Gap: ${analysisResult.gaps.join("; ") || "Tidak ada"}`,
+                  `Rekomendasi: ${analysisResult.recommendations.join("; ") || "Tidak ada"}`,
+                  `Skills: ${analysisResult.requiredSkills.join(", ")}`,
+                  `Jumlah Referensi Ditemukan: ${analysisResult.crawler.references.length}`,
+                ].join("\n")}
+                quickPrompts={[
+                  "Bagaimana menutup gap topik ini?",
+                  "Jelaskan skenario uji & metrik evaluasinya",
+                  "Referensi mana yang paling cocok dijadikan acuan utama?",
+                ]}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-4 mt-4 border-t border-border">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="border-primary text-primary hover:bg-primary hover:text-white"
+                disabled={analyzeTopicMutation.isPending || analyzeDraftMutation.isPending}
+                onClick={() => {
+                  if (analysisResult.subject.topicId) {
+                    analyzeTopicMutation.mutate({ topicId: analysisResult.subject.topicId, useAi: true });
+                  } else if (lastDraftPayload) {
+                    analyzeDraftMutation.mutate({ ...lastDraftPayload, useAi: true });
+                  }
+                }}
+              >
+                {analyzeTopicMutation.isPending || analyzeDraftMutation.isPending ? (
+                  <>
+                    <Loader2 size={14} className="mr-1.5 animate-spin" /> Meminta Ulasan AI…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} className="mr-1.5" />{" "}
+                    {analysisResult.aiReview?.enabled ? "Perbarui Ulasan AI" : "Pendalaman AI"}
+                  </>
+                )}
+              </Button>
+              <Button type="button" size="sm" onClick={() => setAnalysisModalOpen(false)}>
+                Tutup
+              </Button>
+            </div>
           </div>
         </div>
       )}

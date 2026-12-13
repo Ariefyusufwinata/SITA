@@ -1,12 +1,15 @@
+import { z } from "zod";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   proposeTopicSchema,
+  topicDraftAnalyzeSchema,
   topicInputSchema,
   topicProposalDecisionSchema,
 } from "@sita/shared";
 import { db, schema as s } from "../db";
+import { analyzeTopic } from "../services/topicAnalyzer";
 import { authenticate, requireRole } from "../middleware/auth";
 import {
   activeTerm,
@@ -276,6 +279,32 @@ export const topicRoutes = new Hono<Env>()
     );
   })
 
+  // 1b. Analisa 1-klik draft topik mandiri (sebelum disimpan/diajukan)
+  .post("/analyze-draft", zValidator("json", topicDraftAnalyzeSchema), async (c) => {
+    const ip = clientIp(c);
+    const u = c.get("user");
+    const body = c.req.valid("json");
+
+    const result = await analyzeTopic({
+      topicId: null,
+      title: body.title,
+      description: body.description ?? "",
+      focusArea: body.focusArea ?? "",
+      lecturerId: body.lecturerId || null,
+      topicQuotaRemaining: null,
+      useAi: body.useAi ?? false,
+    });
+
+    await audit(u.sub, "ANALYZE_TOPIC_DRAFT", "research_topics", undefined, {
+      title: body.title,
+      score: result.readinessScore,
+      crawlerStatus: result.crawler.status,
+      referencesCount: result.crawler.references.length,
+    }, ip);
+
+    return c.json(result);
+  })
+
   // 2. Ambil detail satu topik
   .get("/:id", async (c) => {
     const topic = await db.query.researchTopics.findFirst({
@@ -299,6 +328,45 @@ export const topicRoutes = new Hono<Env>()
       },
     });
   })
+
+  // 2b. Analisa 1-klik topik riset katalog + crawl referensi akademik (+ opsional pendalaman AI)
+  .post(
+    "/:id/analyze",
+    zValidator("json", z.object({ useAi: z.boolean().optional().default(false) }).optional().default({})),
+    async (c) => {
+      const ip = clientIp(c);
+      const u = c.get("user");
+      const id = c.req.param("id");
+      const body = c.req.valid("json");
+
+      const topic = await db.query.researchTopics.findFirst({
+        where: eq(s.researchTopics.id, id),
+        with: { lecturer: { with: { user: true } } },
+      });
+      if (!topic) return c.json({ error: "Topik riset tidak ditemukan" }, 404);
+
+      const remaining = topic.status === "TERSEDIA" ? Math.max(0, topic.quota - topic.taken) : 0;
+      const result = await analyzeTopic({
+        topicId: topic.id,
+        title: topic.title,
+        description: topic.description,
+        focusArea: topic.focusArea,
+        lecturerId: topic.lecturerId,
+        topicQuotaRemaining: remaining,
+        useAi: body?.useAi ?? false,
+      });
+
+      await audit(u.sub, "ANALYZE_TOPIC", "research_topics", topic.id, {
+        title: topic.title,
+        score: result.readinessScore,
+        crawlerStatus: result.crawler.status,
+        referencesCount: result.crawler.references.length,
+        useAi: body?.useAi ?? false,
+      }, ip);
+
+      return c.json(result);
+    }
+  )
 
   // 3. Tambah Topik Baru (PEMBIMBING dibatasi hanya untuk dirinya sendiri)
   .post(

@@ -390,7 +390,7 @@ export function DocumentsPage() {
       </div>
 
       {errorMsg && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-700">
+        <div className="rounded-md border border-border border-l-4 border-l-red-600 bg-white px-4 py-3 text-xs sm:text-sm text-red-700">
           {errorMsg}
         </div>
       )}
@@ -471,7 +471,7 @@ export function DocumentsPage() {
 
       {/* Template & Panduan Resmi untuk Mahasiswa (sesuai kategori yang dipilih / TEMPLATE) */}
       {isStudent && visiblePublicDocs.length > 0 && (
-        <Card className="border-emerald-200/80 bg-emerald-50/20">
+        <Card className="border-border border-l-4 border-l-emerald-600 bg-white">
           <CardHeader className="pb-2">
             <CardTitle className="text-base flex items-center gap-2">
               <Globe size={17} className="text-emerald-600" />
@@ -592,7 +592,7 @@ export function DocumentsPage() {
           ) : (
             <div className="space-y-3">
               {/* Root Path Indicator */}
-              <div className="flex items-center gap-1.5 text-xs font-mono text-muted-foreground px-2 py-1 rounded-md bg-muted/50 border border-border/60">
+              <div className="flex items-center gap-1.5 text-xs font-mono text-muted-foreground px-2 py-1 rounded-md bg-muted border border-border">
                 <FolderOpen size={13} className="text-primary shrink-0" />
                 <span>/documents</span>
               </div>
@@ -606,7 +606,7 @@ export function DocumentsPage() {
                     <button
                       type="button"
                       onClick={() => toggleOwner(owner.ownerUserId)}
-                      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-muted/35 hover:bg-muted/65 transition-colors text-left cursor-pointer"
+                      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 hover:bg-muted transition-colors text-left cursor-pointer"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         {ownerOpen ? (
@@ -626,7 +626,7 @@ export function DocumentsPage() {
                               {owner.ownerName}
                             </span>
                             {owner.ownerUserId === me?.id && (
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-primary text-white">
                                 Saya
                               </span>
                             )}
@@ -646,17 +646,17 @@ export function DocumentsPage() {
 
                     {/* Level 2: Subfolder Kategori */}
                     {ownerOpen && (
-                      <div className="p-2.5 sm:p-3 space-y-2 border-t border-border/70">
+                      <div className="p-2.5 sm:p-3 space-y-2 border-t border-border">
                         {owner.categoryList.map(([catCode, catDocs]) => {
                           const catKey = `${owner.ownerUserId}:${catCode}`;
                           const catOpen = Boolean(searchQuery.trim()) || !collapsedCategories.has(catKey);
 
                           return (
-                            <div key={catKey} className="ml-2 sm:ml-4 border-l-2 border-border/80 pl-3 sm:pl-4">
+                            <div key={catKey} className="ml-2 sm:ml-4 border-l-2 border-border pl-3 sm:pl-4">
                               <button
                                 type="button"
                                 onClick={() => toggleCategory(catKey)}
-                                className="w-full flex items-center justify-between gap-2 py-1.5 px-2 rounded-md hover:bg-muted/50 transition-colors text-left cursor-pointer"
+                                className="w-full flex items-center justify-between gap-2 py-1.5 px-2 rounded-md hover:bg-muted transition-colors text-left cursor-pointer"
                               >
                                 <div className="flex items-center gap-2 min-w-0">
                                   {catOpen ? (
@@ -683,7 +683,7 @@ export function DocumentsPage() {
 
                               {/* Level 3: Daftar Berkas di dalam Kategori */}
                               {catOpen && (
-                                <div className="mt-1.5 ml-3 sm:ml-4 border-l border-border/70 pl-3 divide-y divide-border/70">
+                                <div className="mt-1.5 ml-3 sm:ml-4 border-l border-border pl-3 divide-y divide-border/70">
                                   {catDocs.map((doc) => {
                                     const canDelete = isSuperAdmin || doc.ownerUserId === me?.id;
                                     const previewKind = doc.file
@@ -711,7 +711,7 @@ export function DocumentsPage() {
                                                 <span className="font-medium text-xs sm:text-sm truncate">{doc.title}</span>
                                               )}
                                               {doc.isPublic && (
-                                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
                                                   <Globe size={10} /> Publik
                                                 </span>
                                               )}
@@ -729,7 +729,7 @@ export function DocumentsPage() {
                                             <Button
                                               size="sm"
                                               variant="outline"
-                                              className="h-7.5 px-2.5 text-xs border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                                              className="h-7.5 px-2.5 text-xs border-emerald-600 text-emerald-700 hover:bg-emerald-600 hover:text-white"
                                               onClick={() => handleCopyPublicUrl(doc)}
                                               title="Salin tautan publik untuk dibagikan ke luar aplikasi"
                                             >
@@ -851,7 +851,7 @@ export function DocumentsPage() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto bg-muted/30 p-3 sm:p-4 flex items-center justify-center">
+            <div className="flex-1 overflow-auto bg-slate-50 p-3 sm:p-4 flex items-center justify-center">
               {preview.kind === "pdf" && preview.objectUrl && (
                 <iframe
                   src={preview.objectUrl}

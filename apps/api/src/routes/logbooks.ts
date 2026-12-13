@@ -4,6 +4,7 @@ import { z } from "zod";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { LOGBOOK_STATUSES, logbookSaveSchema } from "@sita/shared";
 import { db, schema as s } from "../db";
+import { analyzeLogbooksHybrid } from "../services/logbookAnalyzer";
 import { authenticate, requireRole } from "../middleware/auth";
 import {
   activeTerm,
@@ -129,71 +130,89 @@ function mapLogbookRows(rows: any[]) {
   });
 }
 
+async function fetchScopedLogbooks(u: SessionUser, status?: (typeof LOGBOOK_STATUSES)[number]) {
+  const versionRel = {
+    with: { evaluations: { with: { lecturer: { with: { user: true } } } } },
+    orderBy: desc(s.logbookVersions.versionNo),
+  } as const;
+
+  if (u.role === "MAHASISWA") {
+    const st = await studentOf(u.sub);
+    const th = st && (await activeThesisOfStudent(st.id));
+    if (!th) return [];
+    return db.query.logbooks.findMany({
+      where: and(eq(s.logbooks.thesisId, th.id), status ? eq(s.logbooks.status, status) : undefined),
+      orderBy: desc(s.logbooks.sessionDate),
+      with: { ...withRel, versions: versionRel },
+    });
+  }
+
+  if (u.role === "PEMBIMBING") {
+    const lc = await lecturerOf(u.sub);
+    if (!lc) return [];
+    const as = await db.query.supervisorAssignments.findMany({
+      where: and(eq(s.supervisorAssignments.lecturerId, lc.id), eq(s.supervisorAssignments.active, true)),
+    });
+    const tIds = as.map((a) => a.thesisId);
+    if (tIds.length === 0) return [];
+    return db.query.logbooks.findMany({
+      where: and(inArray(s.logbooks.thesisId, tIds), status ? eq(s.logbooks.status, status) : undefined),
+      orderBy: desc(s.logbooks.sessionDate),
+      with: { ...withRel, versions: versionRel },
+    });
+  }
+
+  if (isStaffRole(u.role)) {
+    return db.query.logbooks.findMany({
+      where: status ? eq(s.logbooks.status, status) : undefined,
+      orderBy: desc(s.logbooks.sessionDate),
+      with: { ...withRel, versions: versionRel },
+    });
+  }
+
+  return [];
+}
+
 export const logbookRoutes = new Hono<Env>()
   .use(authenticate)
   // Daftar logbook dengan filter otorisasi ketat (deny-by-default)
   .get("/", zValidator("query", z.object({ status: z.enum(LOGBOOK_STATUSES).optional() })), async (c) => {
     const u = c.get("user");
     const { status } = c.req.valid("query");
-
-    if (u.role === "MAHASISWA") {
-      const st = await studentOf(u.sub);
-      const th = st && (await activeThesisOfStudent(st.id));
-      if (!th) return c.json([]);
-      const rows = await db.query.logbooks.findMany({
-        where: and(eq(s.logbooks.thesisId, th.id), status ? eq(s.logbooks.status, status) : undefined),
-        orderBy: desc(s.logbooks.sessionDate),
-        with: {
-          ...withRel,
-          versions: {
-            with: { evaluations: { with: { lecturer: { with: { user: true } } } } },
-            orderBy: desc(s.logbookVersions.versionNo),
-          },
-        },
-      });
-      return c.json(mapLogbookRows(rows));
-    }
-
-    if (u.role === "PEMBIMBING") {
-      const lc = await lecturerOf(u.sub);
-      if (!lc) return c.json([]);
-      const as = await db.query.supervisorAssignments.findMany({
-        where: and(eq(s.supervisorAssignments.lecturerId, lc.id), eq(s.supervisorAssignments.active, true)),
-      });
-      const tIds = as.map((a) => a.thesisId);
-      if (tIds.length === 0) return c.json([]);
-
-      const rows = await db.query.logbooks.findMany({
-        where: and(inArray(s.logbooks.thesisId, tIds), status ? eq(s.logbooks.status, status) : undefined),
-        orderBy: desc(s.logbooks.sessionDate),
-        with: {
-          ...withRel,
-          versions: {
-            with: { evaluations: { with: { lecturer: { with: { user: true } } } } },
-            orderBy: desc(s.logbookVersions.versionNo),
-          },
-        },
-      });
-      return c.json(mapLogbookRows(rows));
-    }
-
-    if (isStaffRole(u.role)) {
-      const rows = await db.query.logbooks.findMany({
-        where: status ? eq(s.logbooks.status, status) : undefined,
-        orderBy: desc(s.logbooks.sessionDate),
-        with: {
-          ...withRel,
-          versions: {
-            with: { evaluations: { with: { lecturer: { with: { user: true } } } } },
-            orderBy: desc(s.logbookVersions.versionNo),
-          },
-        },
-      });
-      return c.json(mapLogbookRows(rows));
-    }
-
-    return c.json([]);
+    const rows = await fetchScopedLogbooks(u, status);
+    return c.json(mapLogbookRows(rows));
   })
+  // Analisa rule-based seluruh logbook (+ opsional pendalaman AI)
+  .post(
+    "/analyze",
+    zValidator(
+      "json",
+      z
+        .object({
+          status: z.enum(LOGBOOK_STATUSES).optional(),
+          useAi: z.boolean().optional().default(false),
+        })
+        .optional()
+        .default({})
+    ),
+    async (c) => {
+      const ip = clientIp(c);
+      const u = c.get("user");
+      const body = c.req.valid("json");
+      const rows = await fetchScopedLogbooks(u, body?.status);
+      const shaped = rows.map(shape);
+      const result = await analyzeLogbooksHybrid(shaped, body?.useAi ?? false);
+
+      await audit(u.sub, "ANALYZE_LOGBOOKS", "logbook", undefined, {
+        totalEntries: result.totalEntries,
+        overallScore: result.overallScore,
+        statusFilter: body?.status ?? "ALL",
+        useAi: body?.useAi ?? false,
+      }, ip);
+
+      return c.json(result);
+    }
+  )
   // Pembimbing aktif untuk dropdown form logbook mahasiswa
   .get("/supervisors", requireRole("MAHASISWA"), async (c) => {
     const st = await studentOf(c.get("user").sub);
