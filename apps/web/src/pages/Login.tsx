@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { apiFetch, auth, type SessionProfile } from "@/lib/api";
 import { Button, Card, CardContent, Input, Label } from "@/components/ui";
 
@@ -13,6 +13,8 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [totpChallenge, setTotpChallenge] = useState<{ token: string; userName: string } | null>(null);
+  const [totpCode, setTotpCode] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -87,6 +89,36 @@ export function LoginPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Gagal login");
+      return data as {
+        ok: boolean;
+        requiresTotp?: boolean;
+        challengeToken?: string;
+        userName?: string;
+        user?: SessionProfile;
+      };
+    },
+    onSuccess: (r) => {
+      if (r.requiresTotp && r.challengeToken) {
+        setTotpChallenge({ token: r.challengeToken, userName: r.userName ?? username });
+        setTotpCode("");
+        return;
+      }
+      if (r.user) {
+        auth.setUser(r.user);
+        location.href = postLoginPath(r.user);
+      }
+    },
+  });
+
+  const verifyLoginTotp = useMutation({
+    mutationFn: async (v: { challengeToken: string; totpCode: string }) => {
+      const res = await apiFetch("/api/auth/login/verify-totp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(v),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Kode Authenticator salah");
       return data as { ok: boolean; user: SessionProfile };
     },
     onSuccess: (r) => {
@@ -122,6 +154,70 @@ export function LoginPage() {
 
         <Card className="shadow-xs">
           <CardContent className="p-5 sm:p-6">
+            {totpChallenge ? (
+              <form
+                className="flex flex-col gap-3.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  verifyLoginTotp.mutate({
+                    challengeToken: totpChallenge.token,
+                    totpCode,
+                  });
+                }}
+              >
+                <div className="flex items-center gap-2.5 pb-2 border-b border-border">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-white">
+                    <ShieldCheck size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-foreground">Verifikasi Authenticator</div>
+                    <div className="text-xs text-muted-foreground truncate">Akun: {totpChallenge.userName}</div>
+                  </div>
+                </div>
+
+                <div>
+                  <Label className="text-xs font-medium text-muted-foreground">
+                    Kode 6 Digit dari Aplikasi Authenticator
+                  </Label>
+                  <Input
+                    className="mt-1 text-center font-mono text-base tracking-[0.35em]"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="000000"
+                    autoFocus
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    required
+                  />
+                </div>
+
+                {verifyLoginTotp.isError && (
+                  <p className="text-xs font-medium text-destructive">{verifyLoginTotp.error.message}</p>
+                )}
+
+                <div className="flex items-center gap-2 mt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-9 px-3"
+                    disabled={verifyLoginTotp.isPending}
+                    onClick={() => {
+                      setTotpChallenge(null);
+                      setTotpCode("");
+                    }}
+                  >
+                    <ArrowLeft size={14} className="mr-1" /> Kembali
+                  </Button>
+                  <Button
+                    type="submit"
+                    className="flex-1 h-9"
+                    disabled={verifyLoginTotp.isPending || totpCode.length !== 6}
+                  >
+                    {verifyLoginTotp.isPending ? "Memverifikasi…" : "Verifikasi & Masuk"}
+                  </Button>
+                </div>
+              </form>
+            ) : (
             <form
               className="flex flex-col gap-3.5"
               onSubmit={(e) => {
@@ -173,6 +269,7 @@ export function LoginPage() {
                 {credentialLogin.isPending ? "Memproses…" : "Masuk"}
               </Button>
             </form>
+            )}
 
             {(credentialLogin.error || devLogin.error) && (
               <p className="mt-3 text-xs text-destructive text-center font-medium">

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { sign, verify } from "hono/jwt";
 import { zValidator } from "@hono/zod-validator";
 import { eq, or } from "drizzle-orm";
 import { devLoginSchema, ROLE_CODES, ROLE_LABELS } from "@sita/shared";
@@ -8,6 +9,7 @@ import {
   clearSessionCookies,
   enforceCsrfHeader,
   issueSessionTokens,
+  JWT_SECRET,
   revokeAccessToken,
   rotateRefreshSession,
 } from "../middleware/auth";
@@ -216,6 +218,30 @@ export const authRoutes = new Hono<Env>()
     const requestedRole = body.role as RoleCode | undefined;
     const activeRole = requestedRole && roles.includes(requestedRole) ? requestedRole : roles[0]!;
 
+    // Jika Authenticator aktif dan akun sudah mengaktifkan TOTP, wajib verifikasi 6-digit OTP setiap kali login
+    if (isAuthenticatorEnabled() && user.totpEnabled && user.totpSecretEnc) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const challengeToken = await sign(
+        {
+          sub: user.id,
+          role: activeRole,
+          type: "login_totp",
+          exp: nowSec + 5 * 60,
+        },
+        JWT_SECRET,
+        "HS256"
+      );
+
+      await audit(user.id, "LOGIN_TOTP_CHALLENGE", "user", user.id, { role: activeRole }, ip, "SUCCESS");
+
+      return c.json({
+        ok: true,
+        requiresTotp: true,
+        challengeToken,
+        userName: user.name,
+      });
+    }
+
     await issueSessionTokens(c, { id: user.id, name: user.name, role: activeRole });
     await audit(user.id, "LOGIN_CREDENTIALS", "user", user.id, { role: activeRole }, ip, "SUCCESS");
 
@@ -229,6 +255,100 @@ export const authRoutes = new Hono<Env>()
         role: activeRole,
         roles,
         ...authenticatorFlags(Boolean(user.totpEnabled)),
+      },
+    });
+  })
+  // Verifikasi kode Authenticator 6-digit untuk menyelesaikan login ketika TOTP aktif
+  .post("/login/verify-totp", totpRateLimit, async (c) => {
+    const ip = clientIp(c);
+    const body = await c.req.json().catch(() => ({}));
+    const challengeToken = typeof body?.challengeToken === "string" ? body.challengeToken.trim() : "";
+    const totpCode = String(body?.totpCode ?? "").replace(/\s+/g, "");
+
+    if (!challengeToken) {
+      return c.json({ error: "Sesi verifikasi login tidak ditemukan. Silakan login ulang." }, 400);
+    }
+    if (!/^\d{6}$/.test(totpCode)) {
+      return c.json({ error: "Masukkan 6 digit kode dari aplikasi Authenticator." }, 400);
+    }
+
+    let payload: { sub?: string; role?: RoleCode; type?: string } | null = null;
+    try {
+      payload = (await verify(challengeToken, JWT_SECRET, "HS256")) as {
+        sub?: string;
+        role?: RoleCode;
+        type?: string;
+      };
+    } catch {
+      return c.json({ error: "Sesi verifikasi login sudah kedaluwarsa. Silakan login ulang." }, 401);
+    }
+
+    if (!payload?.sub || payload.type !== "login_totp") {
+      return c.json({ error: "Token verifikasi tidak valid." }, 401);
+    }
+
+    const user = await db.query.users.findFirst({ where: eq(s.users.id, payload.sub) });
+    if (!user || !user.active || !user.totpEnabled || !user.totpSecretEnc) {
+      return c.json({ error: "Akun atau konfigurasi Authenticator tidak valid." }, 401);
+    }
+
+    const lockKey = `totp:${user.id}`;
+    const lockout = checkAccountLockout(lockKey);
+    if (lockout.locked) {
+      c.header("Retry-After", String(lockout.retryAfterSec));
+      return c.json(
+        {
+          error: `Verifikasi Authenticator dikunci sementara. Coba lagi dalam ${Math.ceil(lockout.retryAfterSec / 60)} menit.`,
+        },
+        429
+      );
+    }
+
+    const secret = decryptTotpSecret(user.totpSecretEnc);
+    const check = verifyTotpCode(secret, totpCode, user.totpLastStep);
+    if (!check.valid) {
+      const failure = recordLoginFailure(lockKey);
+      await audit(
+        user.id,
+        "LOGIN_TOTP_FAILED",
+        "user",
+        user.id,
+        { attempts: failure.attempts, replay: Boolean(check.replay) },
+        ip,
+        "FAILURE"
+      );
+      return c.json(
+        {
+          error: check.replay
+            ? "Kode OTP tersebut baru saja dipakai. Tunggu kode 30 detik berikutnya di Authenticator."
+            : "Kode Authenticator salah atau kedaluwarsa.",
+        },
+        401
+      );
+    }
+
+    clearLoginFailures(lockKey);
+    await db.update(s.users).set({ totpLastStep: check.step }).where(eq(s.users.id, user.id));
+
+    const roles = await rolesOf(user.id);
+    if (roles.length === 0) {
+      return c.json({ error: "Akun belum memiliki penugasan peran aktif" }, 403);
+    }
+    const activeRole = payload.role && roles.includes(payload.role) ? payload.role : roles[0]!;
+
+    await issueSessionTokens(c, { id: user.id, name: user.name, role: activeRole });
+    await audit(user.id, "LOGIN_TOTP_SUCCESS", "user", user.id, { role: activeRole }, ip, "SUCCESS");
+
+    return c.json({
+      ok: true,
+      user: {
+        id: user.id,
+        name: user.name,
+        username: user.username,
+        email: user.email,
+        role: activeRole,
+        roles,
+        ...authenticatorFlags(true),
       },
     });
   })
