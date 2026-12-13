@@ -11,7 +11,7 @@
 #    - Set POSTGRES_PASSWORD (dan opsional POSTGRES_DB/POSTGRES_USER).
 #    - Kosongkan DATABASE_URL agar API memakai service db lokal.
 services:
-  db:
+  sita-db:
     profiles: ["local-db"]
     image: postgres:16-alpine
     restart: unless-stopped
@@ -27,14 +27,14 @@ services:
       timeout: 5s
       retries: 10
 
-  api:
+  sita-api:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-production}
-      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-sita}:${POSTGRES_PASSWORD:-sita_local_dev_only}@db:5432/${POSTGRES_DB:-sita_msf}}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-sita}:${POSTGRES_PASSWORD:-sita_local_dev_only}@sita-db:5432/${POSTGRES_DB:-sita_msf}}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET minimal 32 karakter wajib diisi di .env}
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
       PORT: "3000"
@@ -53,7 +53,7 @@ services:
       SFTPGO_USER: ${SFTPGO_USER:-}
       SFTPGO_PASSWORD: ${SFTPGO_PASSWORD:-}
     depends_on:
-      db:
+      sita-db:
         condition: service_healthy
         required: false
     volumes:
@@ -61,7 +61,7 @@ services:
     expose:
       - "3000"
 
-  web:
+  sita-web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
@@ -70,7 +70,7 @@ services:
         VITE_PAYLOAD_PUBLIC_KEY: ${VITE_PAYLOAD_PUBLIC_KEY:-}
     restart: unless-stopped
     depends_on:
-      - api
+      - sita-api
     expose:
       - "3000"
 

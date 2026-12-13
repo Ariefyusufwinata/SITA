@@ -26,16 +26,16 @@ case "${1:-up}" in
     docker build -f apps/api/Dockerfile -t sita-api .
     docker build -f apps/web/Dockerfile -t sita-web .
 
-    docker run -d --name db --network $NET \
+    docker run -d --name sita-db --network $NET \
       -e POSTGRES_DB="$PG_DB" -e POSTGRES_USER="$PG_USER" -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
       -v sita-pgdata:/var/lib/postgresql/data \
       postgres:16-alpine
-    until docker exec db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; do sleep 1; done
+    until docker exec sita-db pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1; do sleep 1; done
 
-    # nama container "api" harus tetap, karena dipakai nginx (proxy_pass http://api:3000)
-    docker run -d --name api --network $NET \
+    # nama container "sita-api" harus tetap, karena dipakai nginx (proxy_pass http://sita-api:3000)
+    docker run -d --name sita-api --network $NET \
       -e NODE_ENV="${NODE_ENV:-production}" \
-      -e DATABASE_URL="postgres://${PG_USER}:${POSTGRES_PASSWORD}@db:5432/${PG_DB}" \
+      -e DATABASE_URL="postgres://${PG_USER}:${POSTGRES_PASSWORD}@sita-db:5432/${PG_DB}" \
       -e JWT_SECRET="$JWT_SECRET" \
       -e TOTP_ENCRYPTION_KEY="${TOTP_ENCRYPTION_KEY:-}" \
       -e CORS_ORIGINS="${CORS_ORIGINS:-http://localhost:3000}" \
